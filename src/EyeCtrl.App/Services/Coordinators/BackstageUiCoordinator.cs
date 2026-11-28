@@ -55,6 +55,9 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     private IUninstallHandoffPresenter? _uninstallHandoff;
     private IUninstallHandoffWatchFactory? _uninstallWatches;
     private StrandingLedger? _ledger;
+    // Set when the owner acts on a Session card whose close arrives later, through OnDispose
+    // (Quit and Restart end the app from the confirmation modal). Carried, never inferred there.
+    private string? _pendingExitSource;
     // Ticket 04: the open window as the uninstall hand-off drives it, and whether THIS hand-off
     // hid it. The window is HIDDEN, never closed, so its layout and view model survive; the flag
     // is what makes the owner's manual reopen cancel the watch instead of showing a second time.
@@ -175,6 +178,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         context.Messenger.Register<BackstageUiCoordinator, CloseBackstageMessage>(this, (_, _) =>
             context.Dispatcher.BeginInvoke(() => CloseBackstage(StrandingLedger.BackstageSources.Message)));
 
+        // A Restart card that fails keeps the menu open, so its carried source must not survive
+        // to claim a later, unrelated teardown. RestartUnavailableMessage is the refusal ack.
+        context.Messenger.Register<BackstageUiCoordinator, RestartUnavailableMessage>(this, (_, _) =>
+            context.Dispatcher.BeginInvoke(() => _pendingExitSource = null));
+
         // The global Esc hatch is the only keyboard route that does not steal focus from the app
         // the owner was in. It arrives on a thread-pool thread; marshal before touching the UI.
         context.EscapeHatch.EscapePressed += OnEscapePressed;
@@ -183,7 +191,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     protected override void OnDispose()
     {
         if (_open)
-            UnwindOpening(closeSource: StrandingLedger.BackstageSources.Shutdown);
+            UnwindOpening(closeSource: _pendingExitSource ?? StrandingLedger.BackstageSources.Shutdown);
 
         // A watch still waiting when the App tears down must not keep a timer (or a Setup mutex
         // read) alive, and must never try to show a window whose owner is gone.
@@ -266,8 +274,19 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
                 _viewModel,
                 BuildStatus,
                 () => _restartCoordinator?.ShouldOfferSupervisor() ?? false,
-                () => _shutdown?.Invoke(),
-                startSupervisor => _restartCoordinator?.HandleRestart(startSupervisor),
+                // Quit's close arrives through OnDispose (the confirm modal calls this action and
+                // the app shuts down with the menu still open), so the source is set HERE and
+                // carried there. Restart's does too on success; a refusal clears it.
+                () =>
+                {
+                    _pendingExitSource = StrandingLedger.BackstageSources.CardQuit;
+                    _shutdown?.Invoke();
+                },
+                startSupervisor =>
+                {
+                    _pendingExitSource = StrandingLedger.BackstageSources.CardRestart;
+                    _restartCoordinator?.HandleRestart(startSupervisor);
+                },
                 TargetLanguage,
                 _openGateways,
                 UninstallHandoff,
@@ -275,6 +294,10 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
 
             window.ShowBackstage();
             StartPresenceRefresh();
+            // BackstageRequestedMessage has exactly ONE sender today (the toolbar disc,
+            // ToolbarViewModel.cs). A second sender (tray, shortcut, caregiver tool) must carry
+            // its own source rather than inheriting `toolbar` here; the single-sender ratchet in
+            // StrandingLedgerWiringTests pins this assumption.
             _ledger?.OnBackstageOpened(StrandingLedger.BackstageSources.Toolbar);
         }
         catch (Exception ex)
@@ -288,8 +311,9 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
 
     /// <summary>
     /// Closes the menu and releases every claim. Safe to call twice. <paramref name="source"/> is
-    /// the stranding ledger's closed id for the caller (disc, mouse, esc, card, message, …); it is
-    /// recorded only when a window was actually open.
+    /// the stranding ledger's closed id for the caller (disc, mouse, esc, altf4, card_quit,
+    /// card_restart, card_calibrate, handoff, auto_close, message, …); it is recorded only when a
+    /// window was actually open, so a hide-then-teardown path cannot write a second close.
     /// </summary>
     internal void CloseBackstage(string source = StrandingLedger.BackstageSources.Unknown)
     {
@@ -306,7 +330,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     {
         // Calibration owns its own fixation suppression and cursor-ring lifecycle. Close FIRST so
         // Backstage's teardown cannot collide with the calibration window's claims, then send.
-        CloseBackstage(StrandingLedger.BackstageSources.Card);
+        CloseBackstage(StrandingLedger.BackstageSources.CardCalibrate);
         Context?.Messenger.Send(new CalibrationRequestedMessage());
     }
 

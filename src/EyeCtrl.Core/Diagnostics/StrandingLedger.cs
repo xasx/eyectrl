@@ -87,8 +87,19 @@ public sealed class StrandingLedger : IDisposable
         /// <summary>Closed by Alt+F4 (or any OS close of the window).</summary>
         public const string AltF4 = "altf4";
 
-        /// <summary>Closed by a card that hands the screen back (Calibrate; Quit/Restart end the app).</summary>
-        public const string Card = "card";
+        /// <summary>Closed by a card that hands the screen back (Calibrate; Quit/Restart are
+        /// card_quit / card_restart and end the app).</summary>
+        public const string CardCalibrate = "card_calibrate";
+
+        /// <summary>The owner confirmed Quit on a Session card; the close arrives via OnDispose.</summary>
+        public const string CardQuit = "card_quit";
+
+        /// <summary>The owner confirmed Restart on a Session card; the close arrives via OnDispose.</summary>
+        public const string CardRestart = "card_restart";
+
+        /// <summary>Closed by the Wave D no-progress auto-close. The Backstage branch passes it;
+        /// a countdown cancelled by a partial dwell is not a close and writes no line.</summary>
+        public const string AutoClose = "auto_close";
 
         /// <summary>Hidden for the uninstall hand-off; the same window returns on a non-uninstall end.</summary>
         public const string Handoff = "handoff";
@@ -115,6 +126,10 @@ public sealed class StrandingLedger : IDisposable
     private DateTime? _pausedSince;
     private DateTime? _backstageSince;
     private DateOnly? _lastFlushedDay;
+    // The session's start: the refused count only includes stamps at/after this, so a day whose
+    // summary lines come from several sessions stays additive (a restart does not repeat a
+    // refusal the earlier session already reported).
+    private DateTime _sessionStart = DateTime.MinValue;
     private Timer? _midnightTimer;
     private bool _started;
     private bool _ended;
@@ -158,6 +173,7 @@ public sealed class StrandingLedger : IDisposable
                 return;
             _started = true;
             var now = _now();
+            _sessionStart = now;
 
             var markerExisted = false;
             var previousStart = "-";
@@ -196,11 +212,11 @@ public sealed class StrandingLedger : IDisposable
         }
     }
 
-    /// <summary>Records that Paused was entered. Repeated calls while paused are no-ops.</summary>
+    /// <summary>Records that Paused was entered and writes the entry source line. Repeated calls
+    /// while paused are no-ops, so the App's startup pre-entry wins over the adapter's observation.</summary>
     /// <param name="source">One of <see cref="PauseSources"/> (or a new closed id).</param>
     public void OnPauseEntered(string source)
     {
-        _ = source;   // the entry names a source for future readers; today's lines are the exits
         lock (_gate)
         {
             if (_pausedSince is not null)
@@ -208,6 +224,7 @@ public sealed class StrandingLedger : IDisposable
             var now = _now();
             _pausedSince = now;
             DayForLocked(DateOnly.FromDateTime(now)).Pauses++;
+            EmitLocked($"pause_enter src={Normalise(source)}");
         }
     }
 
@@ -328,20 +345,35 @@ public sealed class StrandingLedger : IDisposable
     public static void RecordRefusedSecondLaunch(string appDataDir, DateTime now, string kind = "duplicate")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDir);
-        try
+        var path = RefusedLaunchesPath(appDataDir);
+        var directory = Path.GetDirectoryName(path);
+        var line = now.ToString(StampFormat, CultureInfo.InvariantCulture) + " kind=" + Normalise(kind)
+            + Environment.NewLine;
+
+        // One retry: a summary read may hold the file for an instant (the reader now shares
+        // read/write, but a previous build or an external reader need not). The refused launch
+        // still exits exactly as before; a lost line is not a behaviour.
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var path = RefusedLaunchesPath(appDataDir);
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
-            File.AppendAllText(path,
-                now.ToString(StampFormat, CultureInfo.InvariantCulture) + " kind=" + Normalise(kind)
-                + Environment.NewLine,
-                Utf8NoBom);
-        }
-        catch
-        {
-            // The refused launch still exits exactly as before; a lost line is not a behaviour.
+            try
+            {
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
+                File.AppendAllText(path, line, Utf8NoBom);
+                return;
+            }
+            catch (IOException) when (attempt == 0)
+            {
+                Thread.Sleep(25);
+            }
+            catch (UnauthorizedAccessException) when (attempt == 0)
+            {
+                Thread.Sleep(25);
+            }
+            catch
+            {
+                return;
+            }
         }
     }
 
@@ -364,15 +396,22 @@ public sealed class StrandingLedger : IDisposable
 
         var days = _days.Keys
             .Where(day => reason == "midnight" ? day < today : day <= today)
+            // A day already reported is never reported again. This also covers the early
+            // midnight callback (a DST fall-back or a clock stepping back): it fires before the
+            // next local midnight and must not add a zero-filled second line for the day the
+            // previous callback just flushed.
+            .Where(day => _lastFlushedDay is not { } last || day > last)
             .OrderBy(day => day)
             .ToList();
 
         if (reason == "midnight")
         {
             // A midnight summary exists even on a day with no events: an all-zero line is how a
-            // reader proves the app was running and the ledger was alive.
+            // reader proves the app was running and the ledger was alive. Not for a day that was
+            // already reported, though (the early-callback case above).
             var yesterday = today.AddDays(-1);
-            if (!days.Contains(yesterday))
+            if ((_lastFlushedDay is not { } lastFlushed || yesterday > lastFlushed)
+                && !days.Contains(yesterday))
             {
                 days.Add(yesterday);
                 days.Sort();
@@ -412,10 +451,13 @@ public sealed class StrandingLedger : IDisposable
         AppendCloseCount(line, "bs_mouse", stats, BackstageSources.Mouse);
         AppendCloseCount(line, "bs_esc", stats, BackstageSources.Esc);
         AppendCloseCount(line, "bs_altf4", stats, BackstageSources.AltF4);
-        AppendCloseCount(line, "bs_card", stats, BackstageSources.Card);
+        AppendCloseCount(line, "bs_card_quit", stats, BackstageSources.CardQuit);
+        AppendCloseCount(line, "bs_card_restart", stats, BackstageSources.CardRestart);
+        AppendCloseCount(line, "bs_card_calibrate", stats, BackstageSources.CardCalibrate);
         AppendCloseCount(line, "bs_handoff", stats, BackstageSources.Handoff);
         AppendCloseCount(line, "bs_shutdown", stats, BackstageSources.Shutdown);
         AppendCloseCount(line, "bs_message", stats, BackstageSources.Message);
+        AppendCloseCount(line, "bs_auto_close", stats, BackstageSources.AutoClose);
 
         var known = 0;
         foreach (var count in stats.CloseBySource.Values)
@@ -440,12 +482,21 @@ public sealed class StrandingLedger : IDisposable
                 return 0;
 
             var count = 0;
-            foreach (var line in File.ReadLines(_refusedLaunchesPath))
+            // FileShare.ReadWrite: a refused launch may be appending at this exact moment. The
+            // append side retries once, and this side must not turn a live share conflict into a
+            // silently lost count. FileShare.Delete tolerates a concurrent trim.
+            using var stream = new FileStream(
+                _refusedLaunchesPath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true);
+            while (reader.ReadLine() is { } line)
             {
                 var space = line.IndexOf(' ');
                 var stamp = space < 0 ? line : line[..space];
                 if (DateTime.TryParseExact(stamp, StampFormat, CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out var at)
+                    && at >= _sessionStart
                     && DateOnly.FromDateTime(at) == day)
                 {
                     count++;
@@ -542,10 +593,29 @@ public sealed class StrandingLedger : IDisposable
         _midnightTimer ??= new Timer(static state => ((StrandingLedger)state!).OnMidnight(), this,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         var now = _now();
-        var due = NextMidnight(now) - now;
+        // Count real time between now and the next local midnight, not wall-clock arithmetic: a
+        // DST transition in the window would otherwise shift the fire by an hour (the early-
+        // callback bug the summary guard also defends against). Both instants are resolved as
+        // local wall-clock times, so an injected clock is handled exactly like the real one.
+        var due = ToUtc(NextMidnight(now)) - ToUtc(now);
         if (due <= TimeSpan.Zero)
             due = TimeSpan.FromMinutes(1);
         _midnightTimer.Change(due, Timeout.InfiniteTimeSpan);
+    }
+
+    private static DateTime ToUtc(DateTime local)
+    {
+        var unspecified = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        try
+        {
+            return TimeZoneInfo.ConvertTimeToUtc(unspecified, TimeZoneInfo.Local);
+        }
+        catch (ArgumentException)
+        {
+            // An out-of-range/invalid local time (a DST gap) falls back to reading it as UTC;
+            // the summary guard still prevents a second report if the timer comes early.
+            return DateTime.SpecifyKind(local, DateTimeKind.Utc);
+        }
     }
 
     private void OnMidnight()

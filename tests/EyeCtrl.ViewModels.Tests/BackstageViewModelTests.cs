@@ -432,6 +432,14 @@ public class BackstageViewModelTests
         sources.Clear();
         vm.ActivateForMouse(BackstageViewModel.CloseTargetId);
         Check.That(sources).ContainsExactly(StrandingLedger.BackstageSources.Mouse);
+
+        // Review-01 X2: the mouse flag is per activation, not sticky. A mouse/TD-Control close
+        // followed by the owner's gaze close must report disc again.
+        ShowWithCardAndClose(vm);
+        Arm(messenger);
+        sources.Clear();
+        Dwell(messenger, CloseCentre, 1_500_000, 1_500_000 + CloseDwellUs(settings));
+        Check.That(sources).ContainsExactly(StrandingLedger.BackstageSources.Disc);
     }
 
     [Fact]

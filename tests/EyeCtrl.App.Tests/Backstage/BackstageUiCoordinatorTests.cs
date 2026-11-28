@@ -289,7 +289,91 @@ public class BackstageUiCoordinatorTests
 
         h.BackstageVm.ActivateForMouse(BackstageViewModel.CalibrateCardId);
 
-        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=card open_ms=0");
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=card_calibrate open_ms=0");
+    }
+
+    [StaFact]
+    public void StrandingLedger_QuitCard_CarriesCardQuitToOnDispose()
+    {
+        using var h = new Harness();
+        // The confirm modal invokes the shutdown action with the menu still open; Quit's close
+        // therefore arrives through OnDispose and must carry the card's source.
+        h.Coordinator.SetShutdown(h.Coordinator.Dispose);
+        h.Coordinator.ShowBackstage();
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.QuitCardId);
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+
+        h.BackstageVm.ActivateForMouse(BackstageWindow.QuitConfirmChoiceId);
+
+        Check.That(h.Coordinator.IsOpen).IsFalse();
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=card_quit open_ms=0");
+    }
+
+    [StaFact]
+    public void StrandingLedger_RestartCard_CarriesCardRestartToOnDispose()
+    {
+        using var h = new Harness();
+        h.Coordinator.ShowBackstage();
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.RestartCardId);
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+
+        // No restart coordinator in this harness, so the confirm is a no-op after the carry; the
+        // teardown that follows stands in for the successful restart's shutdown.
+        h.BackstageVm.ActivateForMouse(BackstageWindow.RestartChoiceId);
+        h.Coordinator.Dispose();
+
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=card_restart open_ms=0");
+    }
+
+    [StaFact]
+    public void StrandingLedger_RestartRefusal_ClearsTheCarriedSource()
+    {
+        using var h = new Harness();
+        h.Coordinator.ShowBackstage();
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.RestartCardId);
+        h.BackstageVm.ActivateForMouse(BackstageWindow.RestartChoiceId);
+
+        h.Messenger.Send(new RestartUnavailableMessage("refused"));
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+        h.Coordinator.Dispose();
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=shutdown open_ms=0");
+    }
+
+    [StaFact]
+    public void StrandingLedger_AutoClose_NamesItsSourceAndSummaryKey()
+    {
+        // Wave D's Backstage auto-close branch passes this id; a cancelled countdown is not a close
+        // and never reaches CloseBackstage, so no line is written for it.
+        using var h = new Harness();
+        h.Coordinator.ShowBackstage();
+
+        h.Coordinator.CloseBackstage(StrandingLedger.BackstageSources.AutoClose);
+
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=auto_close open_ms=0");
+        h.Ledger.EndSession();
+        Check.That(h.Lines[^1]).Contains("bs_auto_close=1");
+    }
+
+    [StaFact]
+    public void StrandingLedger_CompletedUninstall_WritesExactlyOneClose()
+    {
+        // Backstage review F1: the menu is HIDDEN for the hand-off, so _open stays true; the
+        // teardown that follows must not add a second close. Drive the real hide and dispose.
+        using var h = new Harness();
+        h.Coordinator.ShowBackstage();
+        Check.That(h.Coordinator.HideBackstageForUninstallHandoff()).IsTrue();
+
+        h.Coordinator.Dispose();
+
+        Check.That(h.Lines.Count(line =>
+            line.StartsWith("STRAND-E1 backstage_open", StringComparison.Ordinal))).IsEqualTo(1);
+        Check.That(h.Lines.Count(line =>
+            line.StartsWith("STRAND-E1 backstage_close", StringComparison.Ordinal))).IsEqualTo(1);
+        Check.That(h.Lines.Single(line =>
+            line.StartsWith("STRAND-E1 backstage_close", StringComparison.Ordinal)))
+            .Contains("src=handoff");
     }
 
     [StaFact]

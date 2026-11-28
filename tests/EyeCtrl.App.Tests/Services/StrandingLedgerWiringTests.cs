@@ -75,7 +75,8 @@ public class StrandingLedgerWiringTests
         h.Messenger.Send(new PauseToggledMessage(source));   // resume
         Check.That(h.Engine.InteractionManager.CurrentState).IsEqualTo(InteractionState.FreeLook);
 
-        Check.That(h.Lines).ContainsExactly($"STRAND-E1 pause_exit src={source} paused_ms=0");
+        Check.That(h.Lines).Contains($"STRAND-E1 pause_enter src={source}");
+        Check.That(h.Lines).Contains($"STRAND-E1 pause_exit src={source} paused_ms=0");
 
         h.Ledger.EndSession();
         Check.That(h.Lines[^1]).Contains(gaze ? "left_gaze=1" : "left_other=1");
@@ -89,7 +90,23 @@ public class StrandingLedgerWiringTests
         h.Engine.InteractionManager.TogglePause();
         h.Engine.InteractionManager.TogglePause();
 
-        Check.That(h.Lines).ContainsExactly("STRAND-E1 pause_exit src=unknown paused_ms=0");
+        Check.That(h.Lines).Contains("STRAND-E1 pause_enter src=unknown");
+        Check.That(h.Lines).Contains("STRAND-E1 pause_exit src=unknown paused_ms=0");
+    }
+
+    [StaFact]
+    public void APendingPauseSource_DoesNotSurviveTheMessage()
+    {
+        // Review-01 X3: the source is cleared in a finally after the synchronous toggle. A later
+        // direct toggle must record unknown, not inherit the last message's source.
+        using var h = new Harness();
+
+        h.Messenger.Send(new PauseToggledMessage(StrandingLedger.PauseSources.Toolbar)); // pause
+        h.Messenger.Send(new PauseToggledMessage(StrandingLedger.PauseSources.Strip));   // resume
+        h.Engine.InteractionManager.TogglePause();                                      // direct pause
+        h.Engine.InteractionManager.TogglePause();                                      // direct resume
+
+        Check.That(h.Lines[^1]).IsEqualTo("STRAND-E1 pause_exit src=unknown paused_ms=0");
     }
 
     [StaFact]
@@ -103,6 +120,7 @@ public class StrandingLedgerWiringTests
         h.Messenger.Send(new PauseToggledMessage(StrandingLedger.PauseSources.Toolbar));
         h.Messenger.Send(new PauseToggledMessage(StrandingLedger.PauseSources.Strip));
 
+        Check.That(h.Lines).Contains("STRAND-E1 pause_enter src=startup");
         h.Ledger.EndSession();
         Check.That(h.Lines[^1]).Contains("pauses=1");
         Check.That(h.Lines[^1]).Contains("left_gaze=1");
@@ -119,6 +137,22 @@ public class StrandingLedgerWiringTests
         Check.That(source.Contains("StrandingLedger.RecordRefusedSecondLaunch(", StringComparison.Ordinal))
             .IsTrue();
         Check.That(source.Contains("_strandingLedger.StartSession()", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Fact]
+    public void BackstageRequestedMessage_HasExactlyOneSender_Toolbar()
+    {
+        // The Backstage open line attributes `toolbar` at the HANDLER (ShowBackstage), so a second
+        // sender added later would be silently mislabelled. This ratchet makes that a test failure
+        // instead: a new sender must carry its own source.
+        string sourceRoot = Path.Combine(SourceScanner.RepoRoot().FullName, "src");
+        var senders = Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(file => SourceScanner.StripComments(File.ReadAllText(file))
+                .Contains("new BackstageRequestedMessage", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Check.That(senders).ContainsExactly("ToolbarViewModel.cs");
     }
 
     [Fact]

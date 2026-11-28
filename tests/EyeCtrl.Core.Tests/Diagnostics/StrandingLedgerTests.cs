@@ -24,7 +24,8 @@ public class StrandingLedgerTests : IDisposable
     private string ZeroSummary(string reason, string day) =>
         $"STRAND-E1 day_summary reason={reason} day={day} paused_ms=0 pauses=0 left_gaze=0 "
         + "left_other=0 backstage_ms=0 backstage_closes=0 bs_disc=0 bs_mouse=0 bs_esc=0 "
-        + "bs_altf4=0 bs_card=0 bs_handoff=0 bs_shutdown=0 bs_message=0 bs_other=0 refused=0";
+        + "bs_altf4=0 bs_card_quit=0 bs_card_restart=0 bs_card_calibrate=0 bs_handoff=0 "
+        + "bs_shutdown=0 bs_message=0 bs_auto_close=0 bs_other=0 refused=0";
 
     [Fact]
     public void StartSession_ReportsAnUncleanPreviousSession()
@@ -70,6 +71,7 @@ public class StrandingLedgerTests : IDisposable
         ledger.OnPauseExited(StrandingLedger.PauseSources.Strip);
 
         Check.That(_lines).ContainsExactly(
+            "STRAND-E1 pause_enter src=toolbar",
             "STRAND-E1 pause_exit src=strip paused_ms=42500");
     }
 
@@ -152,15 +154,88 @@ public class StrandingLedgerTests : IDisposable
     [Fact]
     public void Summary_CountsRefusedSecondLaunches_OnTheirOwnDay()
     {
-        StrandingLedger.RecordRefusedSecondLaunch(_dir, new DateTime(2026, 11, 27, 23, 0, 0));
-        StrandingLedger.RecordRefusedSecondLaunch(_dir, new DateTime(2026, 11, 28, 8, 0, 0), "restart");
+        // Refusals happen only while a session runs, so both stamps are inside it; each day's
+        // summary counts only its own day's stamps (and only stamps at/after the session start).
+        _now = new DateTime(2026, 11, 27, 23, 0, 0);
+        using var ledger = NewLedger();
+        ledger.StartSession();
+        StrandingLedger.RecordRefusedSecondLaunch(_dir, new DateTime(2026, 11, 27, 23, 30, 0));
+        StrandingLedger.RecordRefusedSecondLaunch(_dir, new DateTime(2026, 11, 28, 0, 10, 0), "restart");
+
+        _now = new DateTime(2026, 11, 27, 23, 59, 0);
+        ledger.WriteDailySummary("shutdown");
+        Check.That(_lines[^1]).Contains("day=2026-11-27");
+        Check.That(_lines[^1]).Contains("refused=1");
+
+        _now = new DateTime(2026, 11, 28, 1, 0, 0);
+        ledger.EndSession();
+        Check.That(_lines[^1]).Contains("day=2026-11-28");
+        Check.That(_lines[^1]).Contains("refused=1");
+
+        Check.That(File.ReadAllLines(StrandingLedger.RefusedLaunchesPath(_dir))).HasSize(2);
+    }
+
+    [Fact]
+    public void EarlyMidnightCallback_DoesNotReReportAFlushedDay()
+    {
+        // Review-01 P1: the due time is real time, but a DST fall-back (or a clock stepping back)
+        // can fire the callback before the next local midnight. The previous day was already
+        // reported and must not gain a second, zero-filled line.
+        using var ledger = NewLedger();
+        _now = new DateTime(2026, 10, 24, 22, 0, 0);
+        ledger.OnPauseEntered(StrandingLedger.PauseSources.Toolbar);
+        _now = new DateTime(2026, 10, 24, 22, 30, 0);
+        ledger.OnPauseExited(StrandingLedger.PauseSources.Strip);
+
+        _now = new DateTime(2026, 10, 25, 0, 0, 1);
+        ledger.WriteDailySummary("midnight");
+        _now = new DateTime(2026, 10, 25, 23, 0, 0);   // the early (DST) firing
+        ledger.WriteDailySummary("midnight");
+
+        Check.That(_lines.Where(line => line.Contains("day=2026-10-24"))).HasSize(1);
+    }
+
+    [Fact]
+    public void Refusal_IsCountedOnlyInTheSessionThatSawIt()
+    {
+        // Review-01 P2: a day with a restart has one summary line per session, and those lines
+        // are additive. The refusal belongs to the session that saw it, not to every later one.
+        _now = new DateTime(2026, 11, 28, 9, 0, 0);
+        using (var first = NewLedger())
+        {
+            first.StartSession();
+            StrandingLedger.RecordRefusedSecondLaunch(_dir, new DateTime(2026, 11, 28, 9, 30, 0));
+            _now = new DateTime(2026, 11, 28, 10, 0, 0);
+            first.EndSession();
+        }
+
+        _now = new DateTime(2026, 11, 28, 11, 0, 0);
+        using (var second = NewLedger())
+        {
+            second.StartSession();
+            _now = new DateTime(2026, 11, 28, 12, 0, 0);
+            second.EndSession();
+        }
+
+        var summaries = _lines.Where(line => line.Contains("day_summary")).ToList();
+        var total = summaries.Sum(line => int.Parse(line[(line.IndexOf("refused=") + 8)..]));
+        Check.That(total).IsEqualTo(1);
+    }
+
+    [Fact]
+    public void DaySummary_ReadsTheRefusedFile_WhileAnAppenderHoldsItOpen()
+    {
+        // Review-01 F5: the summary read must share the file with a refused launch's append.
+        StrandingLedger.RecordRefusedSecondLaunch(_dir, _now);
+        using var appender = new FileStream(
+            StrandingLedger.RefusedLaunchesPath(_dir), FileMode.Open,
+            FileAccess.Write, FileShare.Read);
 
         using var ledger = NewLedger();
         ledger.StartSession();
         ledger.EndSession();
 
         Check.That(_lines[^1]).Contains("refused=1");
-        Check.That(File.ReadAllLines(StrandingLedger.RefusedLaunchesPath(_dir))).HasSize(2);
     }
 
     [Fact]

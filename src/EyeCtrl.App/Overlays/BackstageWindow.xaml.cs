@@ -115,6 +115,16 @@ public partial class BackstageWindow : OverlayWindow
     internal const string UninstallModalId = "backstage_uninstall_confirm";
     internal const string InstallFailedModalId = "backstage_install_failed";
 
+    /// <summary>
+    /// F2: a modal that asks for a DECISION (two or more choices) is a confirmation; a one-button
+    /// acknowledgement is a notice. Only confirmations suspend the auto-close deadline; a notice
+    /// must be able to close with the menu, or a walked-away owner is left under a fullscreen
+    /// Topmost menu for ever. The classification lives next to the ids so a new modal is a
+    /// deliberate edit here.
+    /// </summary>
+    internal static bool IsConfirmationModal(string? modalId) =>
+        modalId is QuitModalId or RestartModalId or UpdateModalId or RollbackModalId or UninstallModalId;
+
     private enum BackstageModal
     {
         None,
@@ -245,49 +255,47 @@ public partial class BackstageWindow : OverlayWindow
     /// <summary>Test seam: the whole second the auto-close pill is showing, or 0 when hidden.</summary>
     internal int AutoCloseCountdownSecondsForTest => _autoCloseSeconds;
 
-    /// <summary>Test seam: the pill's rendered text (null before the first countdown).</summary>
-    internal string? AutoCloseCountdownTextForTest => _autoCloseLabel?.Text;
+    /// <summary>Test seam: the pill's rendered text, or null once it is hidden (F3: never stale).</summary>
+    internal string? AutoCloseCountdownTextForTest =>
+        _autoCloseSeconds == 0 ? null : _autoCloseLabel?.Text;
 
     /// <summary>
     /// Wave D: renders the final-seconds notice, or hides it when <paramref name="seconds"/> is 0.
     /// The pill is the same production <see cref="BuildStatusBadge"/> control the status strip
     /// uses, so the <c>backstageBadge</c> fit class measures the face the owner actually sees.
-    /// Change-only, like <see cref="RefreshClock"/>: a same-second tick touches no text.
+    /// <para>
+    /// F1: the host is always laid out (its slot is reserved in <see cref="Configure"/>); this
+    /// method only switches the BADGE's Visibility. Showing/hiding the countdown therefore changes
+    /// no row height and moves no card or close-disc hit rect.
+    /// </para>
     /// </summary>
     internal void SetAutoCloseCountdown(int seconds)
     {
+        if (_autoCloseBadge is null || _autoCloseLabel is null)
+            return;
+
         if (seconds <= 0)
         {
             if (_autoCloseSeconds == 0)
                 return;
 
             _autoCloseSeconds = 0;
-            AutoCloseBadgeHost.Content = null;
-            AutoCloseBadgeHost.Visibility = Visibility.Collapsed;
+            // Clear the text and the automation name. The badge stays in the layout tree as
+            // Hidden (not Collapsed), so the reserved slot keeps its height.
+            _autoCloseLabel.Text = string.Empty;
+            AutomationProperties.SetName(_autoCloseBadge, string.Empty);
+            _autoCloseBadge.Visibility = Visibility.Hidden;
             return;
         }
 
-        if (seconds == _autoCloseSeconds && AutoCloseBadgeHost.Content is not null)
+        if (seconds == _autoCloseSeconds && _autoCloseBadge.Visibility == Visibility.Visible)
             return;
 
         var text = StringTable.Current.T("overlays.backstage.autoClose.countdown", seconds);
-        if (_autoCloseBadge is null)
-        {
-            _autoCloseBadge = BuildStatusBadge(text, accent: true);
-            _autoCloseLabel = (TextBlock)_autoCloseBadge.Child;
-            AutomationProperties.SetAutomationId(_autoCloseBadge, "Backstage_AutoCloseCountdown");
-        }
-        else
-        {
-            _autoCloseLabel!.Text = text;
-        }
-
-        // BuildStatusBadge stamped the first text on the automation name; keep it current as the
-        // number counts down.
+        _autoCloseLabel.Text = text;
         AutomationProperties.SetName(_autoCloseBadge, text);
         _autoCloseSeconds = seconds;
-        AutoCloseBadgeHost.Content = _autoCloseBadge;
-        AutoCloseBadgeHost.Visibility = Visibility.Visible;
+        _autoCloseBadge.Visibility = Visibility.Visible;
     }
 
     /// <summary>
@@ -322,6 +330,15 @@ public partial class BackstageWindow : OverlayWindow
         SessionLabel.Text = StringTable.Current.T("overlays.backstage.session");
         _pausedBadge = BuildStatusBadge(StringTable.Current.T("overlays.backstage.status.paused"), accent: true);
         PausedBadgeHost.Content = _pausedBadge;
+
+        // F1: reserve the countdown slot BEFORE ShowSession's queued UpdatePositions. The host is
+        // always laid out; the badge starts Hidden, and SetAutoCloseCountdown only switches its
+        // Visibility, so the header row's height never changes.
+        _autoCloseBadge = BuildStatusBadge(string.Empty, accent: true);
+        _autoCloseLabel = (TextBlock)_autoCloseBadge.Child;
+        AutomationProperties.SetAutomationId(_autoCloseBadge, "Backstage_AutoCloseCountdown");
+        _autoCloseBadge.Visibility = Visibility.Hidden;
+        AutoCloseBadgeHost.Content = _autoCloseBadge;
 
         vm.PropertyChanged += OnVmPropertyChanged;
         vm.CardActivated += OnCardActivated;

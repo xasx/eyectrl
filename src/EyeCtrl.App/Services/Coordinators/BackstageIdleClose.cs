@@ -62,6 +62,9 @@ internal sealed class BackstageIdleClose
     /// <summary>Stops the deadline while a ruled suppression state owns the menu.</summary>
     internal void Suspend() => _suspended = true;
 
+    /// <summary>Whether a suppression state currently holds the deadline.</summary>
+    internal bool IsSuspended => _suspended;
+
     /// <summary>Leaves a suppression state with a fresh 60 s deadline.</summary>
     internal void Resume()
     {

@@ -20,6 +20,7 @@ using EyeCtrl.Core.Localization;
 using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Services;
 using EyeCtrl.Core.Settings;
+using EyeCtrl.Setup;
 using EyeCtrl.Tests.TestSupport;
 using EyeCtrl.ViewModels;
 using EyeCtrl.ViewModels.Messages;
@@ -50,7 +51,7 @@ public class BackstageWindowTests
         public bool OfferSupervisor { get; set; }
         public List<string> Calibrations { get; } = new();
 
-        public Harness(Func<DateTime>? clockNow = null)
+        public Harness(Func<DateTime>? clockNow = null, ISetupGateways? setupGateways = null)
         {
             WpfApplicationGate.EnsureApplicationWithTokens();
             ViewModel = new BackstageViewModel(Messenger, Settings);
@@ -67,7 +68,7 @@ public class BackstageWindowTests
                 () => Shutdowns.Add("shutdown"),
                 startSupervisor => Restarts.Add(startSupervisor),
                 () => RestartNotices.TargetLanguage(Settings.General.UiLanguage),
-                setupGateways: null,
+                setupGateways: setupGateways,
                 uninstallHandoff: null,
                 isPaused: () => false);
             Window.CalibrateRequested += () => Calibrations.Add("calibrate");
@@ -80,6 +81,28 @@ public class BackstageWindowTests
             Window.HideBackstage();
             ViewModel.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The install-row cards exist so the F1 pin covers all five cards, not only the session row:
+    /// the defect is the header's Auto row, so every card below it moves.
+    /// </summary>
+    private sealed class FakeGateways : ISetupGateways
+    {
+        public bool Installed => true;
+        public bool PreviousAvailable => true;
+        public string? PreviousVersion => "1.0.0";
+        public bool PolicyBlocks => false;
+        public SetupUpdateOffer? UpdateOffer => Offer;
+        public bool UpdateOfferPending => false;
+
+        public void BeginUpdateOfferProbe(Action whenDone) { }
+        public SetupHandoffStart StartUpdateHandoff(SetupUpdateOffer offer) => SetupHandoffStart.Failed;
+        public SetupHandoffStart StartRollbackHandoff() => SetupHandoffStart.Failed;
+        public SetupHandoffStart StartUninstallHandoff() => SetupHandoffStart.Failed;
+
+        private static readonly SetupUpdateOffer Offer =
+            new(@"C:\inbox\2.0.0", @"C:\inbox\2.0.0\EyeCtrl.Setup.exe", "2.0.0", "1.0.0");
     }
 
     [StaFact]
@@ -199,10 +222,15 @@ public class BackstageWindowTests
     {
         using var h = new Harness();
         var host = (ContentControl)h.Window.FindName("AutoCloseBadgeHost");
-        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        var badge = (Border)host.Content;
+
+        // F1: the host is a reserved slot, always laid out; the badge is what hides.
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsNull();
 
         h.Window.SetAutoCloseCountdown(10);
-        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Visible);
         Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(10);
         Check.That(h.Window.AutoCloseCountdownTextForTest).IsEqualTo("Menu closes in 10\u00A0s");
 
@@ -211,8 +239,85 @@ public class BackstageWindowTests
         Check.That(h.Window.AutoCloseCountdownTextForTest).IsEqualTo("Menu closes in 9\u00A0s");
 
         h.Window.SetAutoCloseCountdown(0);
-        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);   // the slot stays reserved
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
         Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(0);
+        // F3: the seam must not keep the last countdown text after a hide.
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsNull();
+    }
+
+    /// <summary>
+    /// Wave D F1: the countdown must cause no layout change at all. The pill is shown and hidden
+    /// with the window live, and every drawn card face is compared to its registered
+    /// <see cref="DwellTarget.Bounds"/> (and the close disc's drawn centre to its registered
+    /// centre) while visible and again after hiding. This is deliberately NOT a sample taken from
+    /// the registered centre: that made the first F1 guard vacuous.
+    /// </summary>
+    [StaFact]
+    public void AutoCloseCountdown_DoesNotMoveTheDrawnCardsOrCloseDisc_WhileVisibleOrHidden()
+    {
+        using var h = new Harness(setupGateways: new FakeGateways());
+        h.Window.UpdatePositions();
+        AssertDrawnGeometryMatchesRegistered(h, "pill hidden (open)");
+
+        h.Window.SetAutoCloseCountdown(10);
+        h.Window.UpdateLayout();
+        AssertDrawnGeometryMatchesRegistered(h, "pill visible");
+
+        h.Window.SetAutoCloseCountdown(0);
+        h.Window.UpdateLayout();
+        AssertDrawnGeometryMatchesRegistered(h, "pill hidden again");
+    }
+
+    /// <summary>
+    /// Compares the DRAWN face with the REGISTERED hit geometry. The physical pixels match at 2.0;
+    /// the tolerance only absorbs WPF layout rounding, never a 72 px row shift.
+    /// </summary>
+    private static void AssertDrawnGeometryMatchesRegistered(Harness h, string because)
+    {
+        var cardIds = new[]
+        {
+            BackstageViewModel.QuitCardId,
+            BackstageViewModel.RestartCardId,
+            BackstageViewModel.CalibrateCardId,
+            BackstageViewModel.UpdateCardId,
+            BackstageViewModel.RollbackCardId,
+            BackstageViewModel.UninstallCardId,
+        };
+
+        foreach (var cardId in cardIds)
+        {
+            var face = h.Window.CardFace(cardId);
+            var target = h.ViewModel.DetectorForTest.Targets.SingleOrDefault(t => t.Id == cardId);
+            Check.WithCustomMessage($"{because}: {cardId} has no drawn face").That(face).IsNotNull();
+            Check.WithCustomMessage($"{because}: {cardId} is not registered").That(target).IsNotNull();
+            if (face is null || target is null)
+                continue;
+
+            var bounds = target.Bounds!.Value;
+            var topLeft = face.Root.PointToScreen(new Point(0, 0));
+            var bottomRight = face.Root.PointToScreen(
+                new Point(face.Root.ActualWidth, face.Root.ActualHeight));
+
+            Check.WithCustomMessage($"{because}: {cardId} drawn left {topLeft.X:0.##} vs registered {bounds.X:0.##}")
+                .That(topLeft.X).IsCloseTo(bounds.X, 1.0);
+            Check.WithCustomMessage($"{because}: {cardId} drawn top {topLeft.Y:0.##} vs registered {bounds.Y:0.##}")
+                .That(topLeft.Y).IsCloseTo(bounds.Y, 1.0);
+            Check.WithCustomMessage($"{because}: {cardId} drawn width {bottomRight.X - topLeft.X:0.##} vs registered {bounds.Width:0.##}")
+                .That(bottomRight.X - topLeft.X).IsCloseTo(bounds.Width, 1.0);
+            Check.WithCustomMessage($"{because}: {cardId} drawn height {bottomRight.Y - topLeft.Y:0.##} vs registered {bounds.Height:0.##}")
+                .That(bottomRight.Y - topLeft.Y).IsCloseTo(bounds.Height, 1.0);
+        }
+
+        var closeHost = (FrameworkElement)h.Window.FindName("CloseHost");
+        var closeTarget = h.ViewModel.DetectorForTest.Targets
+            .Single(t => t.Id == BackstageViewModel.CloseTargetId);
+        var drawnCentre = closeHost.PointToScreen(
+            new Point(closeHost.ActualWidth / 2, closeHost.ActualHeight / 2));
+        Check.WithCustomMessage($"{because}: close disc drawn centre {drawnCentre.X:0.##},{drawnCentre.Y:0.##} vs registered {closeTarget.Center.X:0.##},{closeTarget.Center.Y:0.##}")
+            .That(drawnCentre.X).IsCloseTo(closeTarget.Center.X, 1.0);
+        Check.WithCustomMessage($"{because}: close disc drawn centre Y {drawnCentre.Y:0.##} vs registered {closeTarget.Center.Y:0.##}")
+            .That(drawnCentre.Y).IsCloseTo(closeTarget.Center.Y, 1.0);
     }
 
     [StaFact]

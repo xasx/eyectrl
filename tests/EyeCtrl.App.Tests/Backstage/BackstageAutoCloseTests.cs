@@ -38,13 +38,17 @@ public class BackstageAutoCloseTests
         public bool PreviousAvailable => false;
         public string? PreviousVersion => null;
         public bool PolicyBlocks => false;
-        public SetupUpdateOffer? UpdateOffer => null;
+        public SetupUpdateOffer? UpdateOffer => Offer;
         public bool UpdateOfferPending => false;
 
         public void BeginUpdateOfferProbe(Action whenDone) { }
         public SetupHandoffStart StartUpdateHandoff(SetupUpdateOffer offer) => SetupHandoffStart.Failed;
         public SetupHandoffStart StartRollbackHandoff() => SetupHandoffStart.Failed;
         public SetupHandoffStart StartUninstallHandoff() => SetupHandoffStart.Started;
+
+        // The Update card exists so the confirmation -> failure-notice replacement path is real.
+        private static readonly SetupUpdateOffer Offer =
+            new(@"C:\inbox\2.0.0", @"C:\inbox\2.0.0\EyeCtrl.Setup.exe", "2.0.0", "1.0.0");
     }
 
     private sealed class FakeWatch : IUninstallHandoffWatch
@@ -412,6 +416,114 @@ public class BackstageAutoCloseTests
         h.TickIdle();
         Check.That(h.Coordinator.IsOpen).IsFalse();
     }
+
+    /// <summary>
+    /// F2: a one-button notice is not a decision and must not suspend the deadline. The owner who
+    /// walks away with a restart-in-progress acknowledgement up must not be left under a
+    /// fullscreen Topmost menu for ever. The real notice is opened by its own message.
+    /// </summary>
+    [StaFact]
+    public void AOneButtonNotice_DoesNotSuspendTheDeadline()
+    {
+        using var h = new Harness();
+        h.Show();
+
+        h.Messenger.Send(new RestartInProgressMessage());
+        Check.WithCustomMessage("the restart notice did not open its modal")
+            .That(h.BackstageVm.IsModalOpen).IsTrue();
+        Check.WithCustomMessage("the open notice is not the restart-in-progress notice")
+            .That(h.BackstageVm.ModalId).IsEqualTo(BackstageWindow.RestartInProgressModalId);
+
+        h.Advance(TimeSpan.FromSeconds(59));
+        h.TickIdle();
+        Check.WithCustomMessage("a one-button notice suspended the deadline")
+            .That(h.Coordinator.IsOpen).IsTrue();
+
+        h.Advance(TimeSpan.FromSeconds(1));
+        h.TickIdle();
+        Check.WithCustomMessage("a one-button notice kept the menu open past 60 s")
+            .That(h.Coordinator.IsOpen).IsFalse();
+    }
+
+    /// <summary>
+    /// F2: dismissing a notice is not leaving a suppression state; the deadline has been running
+    /// throughout and must not be reset by the acknowledgement.
+    /// </summary>
+    [StaFact]
+    public void DismissingANotice_DoesNotResetTheRunningDeadline()
+    {
+        using var h = new Harness();
+        h.Show();
+        h.Messenger.Send(new RestartInProgressMessage());
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+
+        h.Advance(TimeSpan.FromSeconds(40));
+        h.TickIdle();
+        Check.That(h.Coordinator.IsOpen).IsTrue();   // 20 s remain
+
+        // The notice's single acknowledgement, through the real modal choice.
+        h.BackstageVm.ActivateForMouse("restart_progress_hide");
+        Check.That(h.BackstageVm.IsModalOpen).IsFalse();
+
+        h.Advance(TimeSpan.FromSeconds(19));
+        h.TickIdle();
+        Check.WithCustomMessage("dismissing a one-button notice reset the running deadline")
+            .That(h.Coordinator.IsOpen).IsTrue();
+
+        h.Advance(TimeSpan.FromSeconds(1));
+        h.TickIdle();
+        Check.WithCustomMessage("dismissing a one-button notice reset the running deadline (still open at the original 60 s)")
+            .That(h.Coordinator.IsOpen).IsFalse();
+    }
+
+    /// <summary>
+    /// F2 replacement path: an Update confirmation can become the one-button install-failure
+    /// notice. The modal id changes while IsModalOpen stays true; leaving the old confirmation's
+    /// suspension behind would leave the notice up for ever. The deadline must resume on that
+    /// edge (the real Update card, the real failed handoff, the real failed-launch notice).
+    /// </summary>
+    [StaFact]
+    public void AConfirmationReplacedByAFailureNotice_LeavesTheDeadlineRunning()
+    {
+        using var h = new Harness();
+        h.Show();
+
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.UpdateCardId);
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+        Check.That(h.BackstageVm.ModalId).IsEqualTo(BackstageWindow.UpdateModalId);
+
+        // The handoff fails; RunUpdate replaces the confirmation with the one-button notice.
+        h.BackstageVm.ActivateForMouse(BackstageWindow.UpdateInstallChoiceId);
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+        Check.WithCustomMessage("the failed launch did not replace the confirmation with its notice")
+            .That(h.BackstageVm.ModalId).IsEqualTo(BackstageWindow.InstallFailedModalId);
+
+        h.Advance(TimeSpan.FromSeconds(59));
+        h.TickIdle();
+        Check.WithCustomMessage("a failure notice replacing a confirmation left the deadline suspended")
+            .That(h.Coordinator.IsOpen).IsTrue();
+
+        h.Advance(TimeSpan.FromSeconds(1));
+        h.TickIdle();
+        Check.That(h.Coordinator.IsOpen).IsFalse();
+    }
+
+    /// <summary>
+    /// F2 classification pin, next to the ids: every confirmation suspends, every one-button
+    /// notice (restart-in-progress, restart-refused, install-failed) does not. A new modal id
+    /// must be added here deliberately.
+    /// </summary>
+    [Theory]
+    [InlineData(BackstageWindow.QuitModalId, true)]
+    [InlineData(BackstageWindow.RestartModalId, true)]
+    [InlineData(BackstageWindow.UpdateModalId, true)]
+    [InlineData(BackstageWindow.RollbackModalId, true)]
+    [InlineData(BackstageWindow.UninstallModalId, true)]
+    [InlineData(BackstageWindow.RestartInProgressModalId, false)]
+    [InlineData(BackstageWindow.RestartRefusedModalId, false)]
+    [InlineData(BackstageWindow.InstallFailedModalId, false)]
+    public void OnlyConfirmationModals_SuspendTheDeadline(string modalId, bool isConfirmation) =>
+        Check.That(BackstageWindow.IsConfirmationModal(modalId)).IsEqualTo(isConfirmation);
 
     [StaFact]
     public void AutoClose_IsSuppressedWhileHiddenForTheUninstallHandoff_AndTheWindowSurvives()

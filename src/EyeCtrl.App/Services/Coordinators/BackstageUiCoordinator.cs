@@ -377,24 +377,30 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     }
 
     /// <summary>
-    /// The two ruled suppressions meet here: a confirmation/notice modal suspends the deadline
-    /// (and hides the countdown), and leaving it grants a fresh 60 s. The uninstall hand-off's
-    /// hide is covered by <see cref="StopPresenceRefresh"/> — the same lifecycle that stops the
-    /// presence poll — and its restore by <see cref="StartPresenceRefresh"/>.
+    /// F2: only a CONFIRMATION suspends the deadline; a one-button notice does not. The view
+    /// model's <see cref="BackstageViewModel.IsModalOpen"/> is true for both, so the modal id is
+    /// classified next to the ids themselves. A confirmation dismissal grants a fresh 60 s; a
+    /// notice dismissal changes nothing (the deadline has been running throughout).
     /// </summary>
     private void OnBackstageViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(BackstageViewModel.IsModalOpen))
+        if (e.PropertyName is not (nameof(BackstageViewModel.IsModalOpen) or nameof(BackstageViewModel.ModalId)))
             return;
 
-        if (_viewModel?.IsModalOpen == true)
+        var confirmationOpen = _viewModel?.IsModalOpen == true
+            && BackstageWindow.IsConfirmationModal(_viewModel.ModalId);
+
+        if (confirmationOpen)
         {
             _idleClose?.Suspend();
             _window?.SetAutoCloseCountdown(0);
         }
-        else
+        else if (_idleClose is { IsSuspended: true })
         {
-            _idleClose?.Resume();
+            // A confirmation was replaced by a notice, or dismissed: leave the suppression state
+            // with a fresh 60 s. A notice that merely opens or closes leaves IsSuspended false and
+            // must not reset the running deadline.
+            _idleClose.Resume();
         }
     }
 

@@ -4016,7 +4016,7 @@
     "args": []
   },
   "settings.dwell.manual_selection.description": {
-    "text": "The Lupe's own dwell and its action ring inside manual selection. This one row sets both.",
+    "text": "The magnifier's own dwell and its action menu in manual selection. This one row sets both.",
     "who": "user",
     "where": "settings",
     "fit": "prose",
@@ -4142,7 +4142,7 @@
     "args": []
   },
   "settings.dwell.toolbar.description": {
-    "text": "EyeCtrl's chrome buttons: toolbar, Settings, Backstage, Quick Actions, mode menu and guide. Also the task-switcher tiles' minimum and the ✕ of the task switcher, Quick Actions and Backstage.",
+    "text": "EyeCtrl's own buttons: toolbar, Settings, Manage EyeCtrl, Quick Actions, the Modes menu and the introduction guide. Also the minimum for task-switcher tiles and the ✕ of the task switcher, Quick Actions and Manage EyeCtrl.",
     "who": "user",
     "where": "settings",
     "fit": "prose",
@@ -5786,7 +5786,7 @@
     "args": []
   },
   "settings.selection.skip.description": {
-    "text": "Gaze samples outside the hold tolerance the Lupe forgives before it lets go and restarts.",
+    "text": "Gaze points outside the hold tolerance that the magnifier forgives before it lets go and restarts.",
     "who": "user",
     "where": "settings",
     "fit": "prose",
@@ -5814,7 +5814,7 @@
     "args": []
   },
   "settings.selection.stability.description": {
-    "text": "Steady samples the Lupe needs before it seats its anchor. Higher is steadier but slower; the sample window rises with it.",
+    "text": "Steady gaze points the magnifier needs before it sets its anchor. Higher is steadier but slower; the measuring window grows with it.",
     "who": "user",
     "where": "settings",
     "fit": "prose",

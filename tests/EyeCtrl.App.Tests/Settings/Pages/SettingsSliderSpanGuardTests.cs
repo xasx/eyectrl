@@ -43,6 +43,10 @@ public class SettingsSliderSpanGuardTests
         // Wave D D4: the Lupe's other two commit-rule knobs. Full guard range, so the owner's
         // stored 5 and 7 (and the defaults 5 and 3) are reachable.
         SpanInside(sliders, "s_stability", 2, 30);
+        // Fixup-01 F1: the row is bounded by the loaded (row-less) sample window, so K can never
+        // exceed M from Settings.
+        Check.That(sliders["s_stability"].Max)
+            .IsLessOrEqualThan(new ManualSelectionSettings().StabilityWindowSize);
         SpanInside(sliders, "s_skip", 0, 30);
         SpanInside(sliders, "s_highlightThickness", 1, 10);
         SpanInside(sliders, "s_snapRadius", 16, 96);

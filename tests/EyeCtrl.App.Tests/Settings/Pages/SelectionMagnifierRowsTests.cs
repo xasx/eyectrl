@@ -52,20 +52,41 @@ public class SelectionMagnifierRowsTests
     }
 
     [Fact]
-    public void RaisingStability_LiftsTheSampleWindow_SoTheSaveValidationStaysGreen()
+    public void StabilityRow_MaxFollowsTheLoadedWindow_AndClampsAtTheGuard()
     {
-        // K > M makes stability onset impossible, so Validate() rejects it — and SaveDebounced
-        // only logs a rejection, silently losing the value on restart. The row reaches 30, so the
-        // setter must keep the pair coherent (the same lift SettingsService applies at load).
+        var settings = new EyeCtrlSettings();
+        settings.ManualSelection.StabilityWindowSize = 12;
+        settings.ManualSelection.StabilitySampleCount = 5;
+
+        var row = Sliders(settings)["s_stability"];
+        Check.That(row.Min).IsEqualTo(2);
+        Check.That(row.Max).IsEqualTo(12);
+
+        settings.ManualSelection.StabilityWindowSize = 60;   // the guard's ceiling
+        Check.That(Sliders(settings)["s_stability"].Max).IsEqualTo(30);
+
+        settings.ManualSelection.StabilityWindowSize = 2;
+        settings.ManualSelection.StabilitySampleCount = 2;
+        Check.That(Sliders(settings)["s_stability"].Max).IsEqualTo(2);
+    }
+
+    [Fact]
+    public void StabilityRow_KeepsTheOwnersFiveWithWindowSeven_AndNeverMovesTheWindow()
+    {
         var settings = new EyeCtrlSettings();
         settings.ManualSelection.StabilityWindowSize = 7;
-        var stability = Sliders(settings)["s_stability"];
+        settings.ManualSelection.StabilitySampleCount = 5;
+        var row = Sliders(settings)["s_stability"];
 
-        stability.Set(12);
+        Check.That(row.Max).IsEqualTo(7);
+        Check.That(row.Get()).IsEqualTo(5);
 
-        Check.That(settings.ManualSelection.StabilitySampleCount).IsEqualTo(12);
-        Check.WithCustomMessage("K rose above M, so the settings file would fail validation")
-            .That(settings.ManualSelection.StabilityWindowSize).IsEqualTo(12);
+        row.Set(7);                       // the top of the row is the window
+        Check.That(settings.ManualSelection.StabilitySampleCount).IsEqualTo(7);
+        Check.That(settings.ManualSelection.StabilityWindowSize).IsEqualTo(7);
+
+        row.Set(2);                       // back down: the window must not follow
+        Check.That(settings.ManualSelection.StabilityWindowSize).IsEqualTo(7);
         Check.That(settings.Validate()).IsEmpty();
     }
 

@@ -117,7 +117,7 @@
         {
           "Id": "d_ManualSelection",
           "Label": "Manual Selection Action Menu (ms)",
-          "Description": "The Lupe's own dwell and its action ring inside manual selection. This one row sets both.",
+          "Description": "The magnifier's own dwell and its action menu in manual selection. This one row sets both.",
           "Modal": null
         },
         {
@@ -135,7 +135,7 @@
         {
           "Id": "d_tool",
           "Label": "Toolbar / Settings (ms)",
-          "Description": "EyeCtrl's chrome buttons: toolbar, Settings, Backstage, Quick Actions, mode menu and guide. Also the task-switcher tiles' minimum and the ✕ of the task switcher, Quick Actions and Backstage.",
+          "Description": "EyeCtrl's own buttons: toolbar, Settings, Manage EyeCtrl, Quick Actions, the Modes menu and the introduction guide. Also the minimum for task-switcher tiles and the ✕ of the task switcher, Quick Actions and Manage EyeCtrl.",
           "Modal": null
         },
         {
@@ -341,13 +341,13 @@
         {
           "Id": "s_stability",
           "Label": "Magnifier Stability Samples",
-          "Description": "Steady samples the Lupe needs before it seats its anchor. Higher is steadier but slower; the sample window rises with it.",
+          "Description": "Steady gaze points the magnifier needs before it sets its anchor. Higher is steadier but slower; the measuring window grows with it.",
           "Modal": null
         },
         {
           "Id": "s_skip",
           "Label": "Magnifier Skip Outliers",
-          "Description": "Gaze samples outside the hold tolerance the Lupe forgives before it lets go and restarts.",
+          "Description": "Gaze points outside the hold tolerance that the magnifier forgives before it lets go and restarts.",
           "Modal": null
         },
         {

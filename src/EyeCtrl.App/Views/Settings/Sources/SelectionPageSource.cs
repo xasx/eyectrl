@@ -13,6 +13,10 @@ internal sealed class SelectionPageSource : ISettingsPageSource
     public IReadOnlyList<PageSpec> Build()
     {
         var s = _ctx.Settings;
+        // Fixup-01 F1: the samples row is bounded by the (row-less) window it reads, so K can
+        // never exceed M and Validate/Save stay green. Build() runs on every RebuildContent, so
+        // the bound follows a loaded or hand-edited M. The runtime itself takes Max(M, K).
+        var stabilityMax = Math.Min(30, s.ManualSelection.StabilityWindowSize);
         return
         [
             new PageSpec([
@@ -51,7 +55,7 @@ internal sealed class SelectionPageSource : ISettingsPageSource
                 // the owner's file holds 5 and 7/10), so there is no migration and no default
                 // change. The sample-count setter lifts StabilityWindowSize to keep K <= M.
                 new SliderSpec("s_stability",
-                    StringTable.Current.T("settings.selection.stability.label"), 2, 30, 1, 0,
+                    StringTable.Current.T("settings.selection.stability.label"), 2, stabilityMax, 1, 0,
                     () => s.ManualSelection.StabilitySampleCount, v => { s.ManualSelection.StabilitySampleCount = (int)v; _ctx.ApplyAndSave(); })
                     { Description = StringTable.Current.T("settings.selection.stability.description") },
                 new SliderSpec("s_skip",

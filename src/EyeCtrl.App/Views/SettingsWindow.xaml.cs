@@ -2527,27 +2527,42 @@ public partial class SettingsWindow : OverlayWindow
 
     // ────── Dwell visual feedback ──────
 
+    private void UpdateTabVisuals() =>
+        UpdateTabVisuals(
+            _viewModel.TabProgress, _viewModel.ActiveTabId,
+            _tabBrushes, _tabProgressScales, _closeButtonBrush);
+
     /// <summary>
-    /// Pushes tab dwell progress onto each tab's bottom bar. The tab fill is deliberately NOT
-    /// touched: it carries "selected"/"not selected" only (see <see cref="UpdateActiveTabHighlight"/>),
-    /// so a partially filled tab cannot read as selected. The close button keeps its own wash — a
-    /// destructive disc has no selected state to be confused with.
+    /// The window path itself: the method the <c>TabProgress</c> property handler calls, taking
+    /// the window's own dictionaries so the headless test exercises this code rather than a copy.
+    /// It pushes progress onto the BARS only; the fill is the "selected" channel and is never
+    /// written here, so a partially filled tab cannot read as selected. The close button keeps its
+    /// own wash — a destructive disc has no selected state to be confused with.
     /// </summary>
-    private void UpdateTabVisuals()
+    /// <param name="progress">The live <c>TabProgress</c> map.</param>
+    /// <param name="activeTabId">The selected tab.</param>
+    /// <param name="fills">Each tab's fill brush, by id (read only here).</param>
+    /// <param name="bars">Each tab's progress-bar scale, by id.</param>
+    /// <param name="closeBrush">The close button's fill brush, or null before it is built.</param>
+    internal static void UpdateTabVisuals(
+        IReadOnlyDictionary<string, double> progress,
+        string activeTabId,
+        IReadOnlyDictionary<string, SolidColorBrush> fills,
+        IReadOnlyDictionary<string, ScaleTransform> bars,
+        SolidColorBrush? closeBrush)
     {
-        foreach (var (id, progress) in _viewModel.TabProgress)
+        foreach (var (id, value) in progress)
         {
             if (id == "close")
             {
                 // HighlightColor(CloseBase, progress, 0.5) == Blend(CloseBase, Accent, progress * 0.5)
-                if (_closeButtonBrush != null)
-                    _closeButtonBrush.Color = ColorBlend.Blend(CloseBase, Tokens.Accent, progress * 0.5);
+                if (closeBrush != null)
+                    closeBrush.Color = ColorBlend.Blend(CloseBase, Tokens.Accent, value * 0.5);
                 continue;
             }
 
-            if (_tabProgressScales.TryGetValue(id, out var scale)
-                && _tabBrushes.TryGetValue(id, out var fill))
-                ApplyTabProgress(id, progress, _viewModel.ActiveTabId, fill, scale);
+            if (bars.TryGetValue(id, out var scale) && fills.TryGetValue(id, out var fill))
+                ApplyTabProgress(id, value, activeTabId, fill, scale);
         }
     }
 
@@ -2601,14 +2616,30 @@ public partial class SettingsWindow : OverlayWindow
         }
     }
 
-    private void UpdateActiveTabHighlight()
+    private void UpdateActiveTabHighlight() =>
+        UpdateActiveTabHighlight(_viewModel.ActiveTabId, _tabBrushes, _tabProgressScales);
+
+    /// <summary>
+    /// Sets every tab's steady selected/unselected fill and zeroes EVERY bar. Zeroing all of them
+    /// is load-bearing: <c>RenderTabPage</c> unregisters and re-renders the visible tabs, while
+    /// <c>DwellDetector.RemoveTarget</c>/<c>ClearTargets</c> emit no 0 progress — so a tab that was
+    /// mid-dwell (or inside the pause grace) when the sidebar re-rendered would otherwise keep a
+    /// frozen bar until it is dwelt again: the exact "reads as filling/selected" lie D4 removes.
+    /// The live progress re-applies on the next tick. The window path calls this same method with
+    /// its own dictionaries.
+    /// </summary>
+    /// <param name="activeTabId">The selected tab.</param>
+    /// <param name="fills">Each tab's fill brush, by id.</param>
+    /// <param name="bars">Each tab's progress-bar scale, by id.</param>
+    internal static void UpdateActiveTabHighlight(
+        string activeTabId,
+        IReadOnlyDictionary<string, SolidColorBrush> fills,
+        IReadOnlyDictionary<string, ScaleTransform> bars)
     {
-        foreach (var (id, brush) in _tabBrushes)
+        foreach (var (id, brush) in fills)
         {
-            brush.Color = id == _viewModel.ActiveTabId ? TabActive : TabInactive;
-            // The selected tab can never carry a progress bar: a completed dwell selects the tab,
-            // and the bar's job is over. Reset it here so no stale ScaleX survives the switch.
-            if (id == _viewModel.ActiveTabId && _tabProgressScales.TryGetValue(id, out var scale))
+            brush.Color = id == activeTabId ? TabActive : TabInactive;
+            if (bars.TryGetValue(id, out var scale))
                 scale.ScaleX = 0;
         }
     }

@@ -1,6 +1,9 @@
 namespace EyeCtrl.App.Tests.Settings.Pages;
 
+using EyeCtrl.App.Tests;
+using EyeCtrl.App.Views;
 using EyeCtrl.App.Views.Settings;
+using EyeCtrl.Core.Localization;
 
 /// <summary>
 /// Wave D D4: every dwell or look-time row lives on one tab („Verweilzeiten"), grouped by where
@@ -72,8 +75,8 @@ public class LookTimeRowsOnTheDwellPageTests
 
         var required = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
-            ["d_tool"] = ["task switcher", "Quick Actions", "Backstage"],
-            ["d_ManualSelection"] = ["Lupe", "manual selection"],
+            ["d_tool"] = ["task switcher", "Quick Actions", "Manage EyeCtrl"],
+            ["d_ManualSelection"] = ["magnifier", "manual selection"],
             ["d_menu"] = ["keyboard"],
             ["d_act"] = ["restart notice", "break banner"],
             ["d_pause_grace"] = ["toolbar", "menu"],
@@ -107,4 +110,70 @@ public class LookTimeRowsOnTheDwellPageTests
             .Select(r => r.Id)
             .Where(id => id.Length > 0)
             .ToArray();
+
+    /// <summary>
+    /// Fixup-01 F3: the sitting's two find targets are pinned by their GROUP and their place in the
+    /// first SOURCE page — not by the English golden's order, which is regenerated whenever a row
+    /// moves (mutant J failed only the golden before this). The Lupe row belongs to „Menus and
+    /// magnifier" and the toolbar row to „Bars and windows"; both precede the Typing group.
+    /// </summary>
+    [Fact]
+    public void TheTwoFindTargets_SitInTheirGroups_InTheFirstSourcePage_BeforeTyping()
+    {
+        var rows = new DwellPageSource(TestSettingsPageContext.Build()).Build()[0].Rows.ToList();
+        var labels = rows.Select(r => r is LabelSpec l ? l.Text() : null).ToList();
+
+        var menus = labels.IndexOf(StringTable.Current.T("settings.dwell.group.menus.label"));
+        var bars = labels.IndexOf(StringTable.Current.T("settings.dwell.group.bars.label"));
+        var typing = labels.IndexOf(StringTable.Current.T("settings.dwell.group.typing.label"));
+        var lupe = rows.FindIndex(r => r.Id == "d_ManualSelection");
+        var toolbar = rows.FindIndex(r => r.Id == "d_tool");
+
+        Check.That(menus).IsStrictlyGreaterThan(-1);
+        Check.That(bars).IsStrictlyGreaterThan(menus);
+        Check.That(typing).IsStrictlyGreaterThan(bars);
+
+        Check.WithCustomMessage("the Lupe row left the 'Menus and magnifier' group on source page 1")
+            .That(lupe).IsStrictlyGreaterThan(menus);
+        Check.That(lupe).IsStrictlyLessThan(bars);
+
+        Check.WithCustomMessage("the toolbar row left the 'Bars and windows' group on source page 1")
+            .That(toolbar).IsStrictlyGreaterThan(bars);
+        Check.That(toolbar).IsStrictlyLessThan(typing);
+    }
+
+    /// <summary>
+    /// Fixup-01 F3, rendered half: at the owner's 200 % display (1920×1200 DIP, budget 796 DIP)
+    /// the Lupe row must land on page 1 and the toolbar row on page 2, both before the Typing
+    /// group. The golden does not pin this; the production chunker does.
+    /// </summary>
+    [StaFact]
+    public void TheTwoFindTargets_RenderOnPagesOneAndTwo_AtTheOwners200PercentDisplay()
+    {
+        var root = SettingsContentFitTests.Xml();
+        var budget = HandChunkedPageFitTests.ContentHeightBudget(root, 1200);
+        var width = HandChunkedPageFitTests.ContentColumnWidth(root, 1920);
+        var rows = new DwellPageSource(TestSettingsPageContext.Build()).Build()
+            .SelectMany(p => p.Rows).ToList();
+        var pages = SettingsAutoPagination.Repaginate(
+            rows, width, budget, SettingsWindow.ControlBtnRadius, 800);
+
+        int PageOf(string id) => pages
+            .Select((p, i) => (p, i))
+            .Single(x => x.p.Rows.Any(r => r.Id == id))
+            .i;
+
+        var typingPage = pages
+            .Select((p, i) => (p, i))
+            .Single(x => x.p.Rows.Any(r => r is LabelSpec l
+                && l.Text() == StringTable.Current.T("settings.dwell.group.typing.label")))
+            .i;
+
+        Check.WithCustomMessage("the Lupe row is not on rendered page 1 at 200 %")
+            .That(PageOf("d_ManualSelection")).IsEqualTo(0);
+        Check.WithCustomMessage("the toolbar row is not on rendered page 2 at 200 %")
+            .That(PageOf("d_tool")).IsEqualTo(1);
+        Check.That(PageOf("d_ManualSelection")).IsStrictlyLessThan(typingPage);
+        Check.That(PageOf("d_tool")).IsStrictlyLessThan(typingPage);
+    }
 }

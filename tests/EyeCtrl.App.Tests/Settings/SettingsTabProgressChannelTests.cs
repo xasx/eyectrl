@@ -74,6 +74,55 @@ public class SettingsTabProgressChannelTests
             .That(bar.IsHitTestVisible).IsFalse();
     }
 
+    [StaFact]
+    public void UpdateTabVisuals_OnlyMovesTheBar_AndNeverTheFill()
+    {
+        var fills = new Dictionary<string, SolidColorBrush>
+        {
+            ["Cursor"] = new(Tokens.SurfaceKey),
+            ["Dwell"] = new(Tokens.SurfaceKey),
+        };
+        var bars = new Dictionary<string, ScaleTransform>
+        {
+            ["Cursor"] = new(0, 1),
+            ["Dwell"] = new(0, 1),
+        };
+        var progress = new Dictionary<string, double> { ["Dwell"] = 0.8 };
+
+        // The window's own method, with the window's own dictionary shapes.
+        SettingsWindow.UpdateTabVisuals(progress, "Cursor", fills, bars, closeBrush: null);
+
+        Check.That(bars["Dwell"].ScaleX).IsCloseTo(0.8, 1e-9);
+        Check.That(bars["Cursor"].ScaleX).IsEqualTo(0);
+        Check.WithCustomMessage("the window path repainted a tab fill, so 80 % can read as selected")
+            .That(fills["Dwell"].Color).IsEqualTo(Tokens.SurfaceKey);
+        Check.That(fills["Cursor"].Color).IsEqualTo(Tokens.SurfaceKey);
+    }
+
+    [StaFact]
+    public void UpdateActiveTabHighlight_ZeroesEveryStaleBar_AndOnlyTheSelectedFill()
+    {
+        var fills = new Dictionary<string, SolidColorBrush>
+        {
+            ["Cursor"] = new(Tokens.SurfaceKey),
+            ["Dwell"] = new(Tokens.SurfaceKey),
+        };
+        var bars = new Dictionary<string, ScaleTransform>
+        {
+            ["Cursor"] = new(0.7, 1),
+            ["Dwell"] = new(0.4, 1),
+        };
+
+        // The window's own method, as RenderTabPage/ShowTab call it.
+        SettingsWindow.UpdateActiveTabHighlight("Dwell", fills, bars);
+
+        Check.That(fills["Dwell"].Color).IsEqualTo(Tokens.SurfaceKeySwitch);
+        Check.That(fills["Cursor"].Color).IsEqualTo(Tokens.SurfaceKey);
+        Check.WithCustomMessage("a re-render left a stale non-active bar frozen mid-dwell")
+            .That(bars["Cursor"].ScaleX).IsEqualTo(0);
+        Check.That(bars["Dwell"].ScaleX).IsEqualTo(0);
+    }
+
     private static System.Windows.Controls.Border BarOf(System.Windows.Controls.Border tab)
     {
         var grid = (System.Windows.Controls.Grid)tab.Child;

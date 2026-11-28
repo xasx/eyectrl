@@ -1711,7 +1711,7 @@
     "src": "c831b6c4"
   },
   "settings.advanced.repeat_dwell.description": {
-    "text": "Im Wiederholen-Modus: wie lange der Blick auf einem Ziel ruhen muss, bevor die gesperrte Aktion dort auslöst.",
+    "text": "Im Wiederholmodus: wie lange der Blick auf einem Ziel ruhen muss, bevor die gewählte Aktion dort auslöst.",
     "src": "f7ad3866"
   },
   "settings.advanced.repeat_dwell.label": {
@@ -2119,7 +2119,7 @@
     "src": "a72d231d"
   },
   "settings.dwell.action_menu.description": {
-    "text": "Die Ring-Schaltflächen im normalen Modus und die Schließen- und Wechseln-Tasten am Tastaturrand.",
+    "text": "Die Schaltflächen des Aktionsmenüs im normalen Modus und die Schließen- und Wechseln-Tasten am Tastaturrand.",
     "src": "14d9ca64"
   },
   "settings.dwell.action_menu.label": {
@@ -2127,7 +2127,7 @@
     "src": "0a4ac2ca"
   },
   "settings.dwell.activation.description": {
-    "text": "Verweilzeit für den Aktivator, der am Blickpunkt erscheint. Auch der Ersatzwert für Neustart-Hinweis und Pausen-Banner, wenn diese 0 sind.",
+    "text": "Verweilzeit für den Aktivator, der am Blickpunkt erscheint. Auch der Ersatzwert für den Neustart-Hinweis und den Pausenhinweis, wenn diese 0 sind.",
     "src": "1dc94d04"
   },
   "settings.dwell.activation.label": {
@@ -2175,7 +2175,7 @@
     "src": "610271b1"
   },
   "settings.dwell.group.activation.label": {
-    "text": "Auslösen",
+    "text": "Aktivator",
     "src": "e87f72c5"
   },
   "settings.dwell.group.bars.label": {
@@ -2183,7 +2183,7 @@
     "src": "e682df7e"
   },
   "settings.dwell.group.detection.label": {
-    "text": "Erkennung und Takt",
+    "text": "Erkennung und Wartezeiten",
     "src": "dcbad7df"
   },
   "settings.dwell.group.drag.label": {
@@ -2203,7 +2203,7 @@
     "src": "372aa5f9"
   },
   "settings.dwell.group.typing.label": {
-    "text": "Tippen",
+    "text": "Tastatur",
     "src": "fa576138"
   },
   "settings.dwell.keyboard_key.description": {
@@ -2216,7 +2216,7 @@
   },
   "settings.dwell.manual_selection.description": {
     "text": "Die eigene Verweilzeit der Lupe und ihr Aktionsmenü in der manuellen Auswahl. Diese Zeile setzt beides.",
-    "src": "bd2d04e0"
+    "src": "f0267ccd"
   },
   "settings.dwell.manual_selection.label": {
     "text": "Aktionsmenü bei manueller Auswahl (ms)",
@@ -2231,7 +2231,7 @@
     "src": "db234c82"
   },
   "settings.dwell.pause_grace.description": {
-    "text": "Menü-, Symbolleisten-, Tastaturrand-, Banner- und Pausenstreifen-Verweilzeiten behalten ihren Fortschritt so lange nach einem Blinzeln oder Wegschauen; 0 beginnt sofort neu. Das Fortsetzen-Ziel begrenzt sie auf 200 ms.",
+    "text": "Beim Verweilen auf Menüs, Symbolleiste, Tastaturrand, Hinweisen und „Fortsetzen“ in der Pause bleibt der Fortschritt so lange nach einem Blinzeln oder Wegschauen erhalten; 0 beginnt sofort neu. Für „Fortsetzen“ gilt höchstens 200 ms.",
     "src": "72813acb"
   },
   "settings.dwell.pause_grace.label": {
@@ -2251,7 +2251,7 @@
     "src": "8140f2f5"
   },
   "settings.dwell.reset.message": {
-    "text": "Alle Verweilzeiten dieser Seite auf Standardwerte zurücksetzen?",
+    "text": "Alle Verweilzeiten unter „Verweilzeiten“ auf Standardwerte zurücksetzen?",
     "src": "40f27d2a"
   },
   "settings.dwell.resume.description": {
@@ -2279,7 +2279,7 @@
     "src": "b04cca54"
   },
   "settings.dwell.task_switcher_tile.description": {
-    "text": "Wie lange der Blick auf einer Kachel im Fensterwechsel ruhen muss; nie kürzer als die Symbolleiste. Deren ✕ behält die Symbolleisten-Zeit.",
+    "text": "Wie lange der Blick auf einer Kachel bei „Fenster wechseln“ ruhen muss; nie kürzer als die Verweilzeit der Symbolleiste. Das ✕ dort behält die Verweilzeit der Symbolleiste.",
     "src": "4d8de6f2"
   },
   "settings.dwell.task_switcher_tile.label": {
@@ -2287,8 +2287,8 @@
     "src": "be1937f9"
   },
   "settings.dwell.toolbar.description": {
-    "text": "Die Schaltflächen von EyeCtrl: Symbolleiste, Einstellungen, Backstage, Kurzbefehle, Modus-Menü und Anleitung. Auch der Mindestwert der Fensterwechsel-Kacheln und das ✕ von Fenster wechseln, Kurzbefehlen und Backstage.",
-    "src": "a6cacbea"
+    "text": "Die Schaltflächen von EyeCtrl selbst: Symbolleiste, Einstellungen, „EyeCtrl verwalten“, Kurzbefehle, das Menü „Modi“ und die Einführung. Auch der Mindestwert für die Kacheln bei „Fenster wechseln“ und das ✕ von „Fenster wechseln“, Kurzbefehlen und „EyeCtrl verwalten“.",
+    "src": "e657b386"
   },
   "settings.dwell.toolbar.label": {
     "text": "Symbolleiste / Einstellungen (ms)",
@@ -3178,8 +3178,8 @@
     "src": "34ce4b40"
   },
   "settings.selection.skip.description": {
-    "text": "So viele Proben außerhalb der Haltetoleranz verzeiht die Lupe, bevor sie loslässt und neu beginnt.",
-    "src": "b45d0964"
+    "text": "So viele Blickpunkte außerhalb der Haltetoleranz verzeiht die Lupe, bevor sie loslässt und neu beginnt.",
+    "src": "23c9bbbe"
   },
   "settings.selection.skip.label": {
     "text": "Ausreißer-Toleranz (Lupe)",
@@ -3194,11 +3194,11 @@
     "src": "8138644d"
   },
   "settings.selection.stability.description": {
-    "text": "So viele ruhige Proben braucht die Lupe, bevor sie ihren Anker setzt. Höher ist ruhiger, aber langsamer; das Probenfenster wächst mit.",
-    "src": "a2810f8c"
+    "text": "So viele ruhige Blickpunkte braucht die Lupe, bevor sie ihren Anker setzt. Mehr ist ruhiger, aber langsamer; das Messfenster wächst mit.",
+    "src": "5de28171"
   },
   "settings.selection.stability.label": {
-    "text": "Stabilitätsproben (Lupe)",
+    "text": "Ruhige Blickpunkte (Lupe)",
     "src": "10b0bcca"
   },
   "settings.supervision.failure.launch_failed": {

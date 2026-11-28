@@ -190,17 +190,21 @@ public class KeyboardFiredStepTests
     /// <summary>
     /// The per-key rest look, taken before the fire and compared after the step ends: every
     /// property the step could touch, plus the fill and label it must never touch. Brush
-    /// identity, not colour: the outline's own brushes are the polarity rule.
+    /// identity, not colour: the outline's own brushes are the polarity rule. The overlay's own
+    /// container (the Grid between the key and its content) is in the snapshot too: its
+    /// Background is null today, and any background a step put there would be a wash under the
+    /// label — the exact defect the rule exists for.
     /// </summary>
     private sealed record RestLook(
         Brush AccentStroke, Brush HaloStroke, Brush AccentFill, Brush HaloFill,
         double AccentThickness, double HaloThickness, double OutlineOpacity,
-        Brush KeyFill, Color KeyFillColour, Brush? LabelForeground);
+        Brush KeyFill, Color KeyFillColour, Brush? LabelForeground, Brush? LayoutBackground);
 
     private static RestLook Capture(DwellOutlineOverlay outline, Border key, TextBlock? label) =>
         new(outline.Outline.Stroke, outline.Halo.Stroke, outline.Outline.Fill, outline.Halo.Fill,
             outline.Outline.StrokeThickness, outline.Halo.StrokeThickness, outline.Outline.Opacity,
-            key.Background, ((SolidColorBrush)key.Background).Color, label?.Foreground);
+            key.Background, ((SolidColorBrush)key.Background).Color, label?.Foreground,
+            outline.Layout.Background);
 
     private static void AssertSameRestLook(RestLook rest, DwellOutlineOverlay outline,
         Border key, TextBlock? label, string when)
@@ -224,6 +228,8 @@ public class KeyboardFiredStepTests
             .That(((SolidColorBrush)key.Background).Color).IsEqualTo(rest.KeyFillColour);
         Check.WithCustomMessage($"{when}: the label's brush changed.")
             .That(label?.Foreground).IsSameReferenceAs(rest.LabelForeground);
+        Check.WithCustomMessage($"{when}: the overlay container's Background changed (a wash).")
+            .That(ReferenceEquals(outline.Layout.Background, rest.LayoutBackground)).IsTrue();
     }
 
     [StaFact]
@@ -232,8 +238,9 @@ public class KeyboardFiredStepTests
         // The core F18 rule: on the fire event the fired key's own outline is stepped; no other
         // key is; End returns the same two rectangles, brushes and fill the key had at rest.
         // Mutations: step a different/first key → RED; step every key → RED; recolour on step →
-        // the peak brush assertions RED; End that zeroes without restoring → RED (the Controls
-        // test owns that half); never starting the timer → IsEndScheduled RED.
+        // the peak brush assertions RED; a fired Layout.Background wash → the peak container pin
+        // RED; End that zeroes without restoring → RED (the Controls test owns that half); never
+        // starting the timer → IsEndScheduled RED.
         var probe = Open();
         try
         {
@@ -276,6 +283,10 @@ public class KeyboardFiredStepTests
                 .That(visuals[TextKey].Container.Background).IsSameReferenceAs(rest.KeyFill);
             Check.WithCustomMessage("The step changed the label brush at the peak.")
                 .That(visuals[TextKey].Label?.Foreground).IsSameReferenceAs(rest.LabelForeground);
+            Check.WithCustomMessage(
+                    "The step washed the overlay's own container at the peak (Layout.Background "
+                    + "changed) — a full accent fill under the label is the dwell-wash collapse.")
+                .That(ReferenceEquals(outline.Layout.Background, rest.LayoutBackground)).IsTrue();
 
             foreach (var (id, other) in outlines)
             {

@@ -547,9 +547,12 @@ public class DwellOutlineOverlayTests
 
     /// <summary>
     /// Polarity-keeping: the step writes thickness only. The same accent and halo brushes, the
-    /// same transparent fill, the same target fill and the same content — so a fired key is never
-    /// less visible than at rest and never turns into a wash (the dwell-wash contrast collapse).
-    /// Mutation: a SetFired that recolours a stroke → RED.
+    /// same transparent fill, the same target fill, the same overlay container (the Grid that sits
+    /// between the key and its content) and the same content — so a fired key is never less
+    /// visible than at rest and never turns into a wash (the dwell-wash contrast collapse).
+    /// The container's Background is asserted BY REFERENCE: a wash there would paint the whole key
+    /// accent under the label, which is exactly the defect this rule exists for.
+    /// Mutation: a SetFired that recolours a stroke, or sets Layout.Background to a brush → RED.
     /// </summary>
     [StaFact]
     public void SetFired_TouchesNeitherTheBrushesNorTheFillNorTheContent()
@@ -564,6 +567,9 @@ public class DwellOutlineOverlayTests
         var accentFill = overlay.Outline.Fill;
         var haloFill = overlay.Halo.Fill;
         var keyFill = key.Background;
+        // The reference is null today (Attach installs a plain Grid); an accent wash on fire is a
+        // DIFFERENT reference, which is what makes this a pin rather than a coincidence.
+        var layoutBackground = overlay.Layout.Background;
 
         overlay.SetFired(true);
         Check.That(overlay.Outline.Stroke).IsSameReferenceAs(accent);
@@ -573,20 +579,29 @@ public class DwellOutlineOverlayTests
         Check.That(key.Background).IsSameReferenceAs(keyFill);
         Check.That(((SolidColorBrush)key.Background).Color).IsEqualTo(Tokens.SurfaceKey);
         Check.That(label.Foreground).IsSameReferenceAs(Tokens.BrushTextPrimary);
+        Check.WithCustomMessage(
+                "the fired step washed the overlay's own container (Layout.Background changed) — "
+                + "a full accent fill under the label is the dwell-wash contrast collapse.")
+            .That(ReferenceEquals(overlay.Layout.Background, layoutBackground)).IsTrue();
 
         overlay.SetFired(false);
         Check.That(overlay.Outline.Stroke).IsSameReferenceAs(accent);
         Check.That(overlay.Halo.Stroke).IsSameReferenceAs(halo);
         Check.That(key.Background).IsSameReferenceAs(keyFill);
         Check.That(label.Foreground).IsSameReferenceAs(Tokens.BrushTextPrimary);
+        Check.WithCustomMessage("the release left a wash on the overlay's own container.")
+            .That(ReferenceEquals(overlay.Layout.Background, layoutBackground)).IsTrue();
     }
 
     /// <summary>
     /// Rendering proof that the step is actually WIDER on screen, not just a wider number: at 3x
     /// device scale, 15 px (5 DIP) inside the top edge is the key's own fill at full dwell
     /// (accent 4 DIP + halo 1 DIP) and the accent at the fired step (accent 6 DIP). One DIP of
-    /// margin on each side, so anti-aliasing cannot decide the assertion. Mutation: SetFired
-    /// leaves the thickness at MaxThickness → the sampled pixel stays fill → RED.
+    /// margin on each side, so anti-aliasing cannot decide the assertion. The CENTRE is sampled
+    /// too: with no content attached it is the key's own fill in both, so a wash on the overlay's
+    /// grid (between the key and its content) turns the stepped centre accent and goes RED.
+    /// Mutations: SetFired leaves the thickness at MaxThickness → the band sample stays fill →
+    /// RED; a fired Layout.Background wash → the centre sample changes → RED.
     /// </summary>
     [StaFact]
     public void TheFiredStep_PaintsWiderThanTheFullDwell()
@@ -597,13 +612,14 @@ public class DwellOutlineOverlayTests
 
         // Two SIBLING visuals, each rendered once: WPF caches a visual's retained drawing until a
         // render pass, which a pumpless STA test never runs, so re-rendering one key after SetFired
-        // would sample the old thickness.
+        // would sample the old thickness. No content: the centre sample must be the key's fill,
+        // never a glyph pixel.
         var fullDwell = NewKey(Tokens.SurfaceKey, size);
-        var fullDwellOutline = DwellOutlineOverlay.Attach(fullDwell, new TextBlock { Text = "A" });
+        var fullDwellOutline = DwellOutlineOverlay.Attach(fullDwell, null);
         fullDwellOutline.SetProgress(1.0);
 
         var fired = NewKey(Tokens.SurfaceKey, size);
-        var firedOutline = DwellOutlineOverlay.Attach(fired, new TextBlock { Text = "A" });
+        var firedOutline = DwellOutlineOverlay.Attach(fired, null);
         firedOutline.SetProgress(1.0);
         firedOutline.SetFired(true);
 
@@ -638,5 +654,19 @@ public class DwellOutlineOverlayTests
                 + "is not visibly wider than the dwell it confirms.")
             .That((atStep.R, atStep.G, atStep.B))
             .IsEqualTo((Tokens.Accent.R, Tokens.Accent.G, Tokens.Accent.B));
+
+        var restCentre = RenderAndSample(fullDwell, size * scale / 2, size * scale / 2);
+        var stepCentre = RenderAndSample(fired, size * scale / 2, size * scale / 2);
+        Check.WithCustomMessage(
+                $"the fired key's centre is R{stepCentre.R},G{stepCentre.G},B{stepCentre.B}, not the "
+                + $"rest key's R{restCentre.R},G{restCentre.G},B{restCentre.B} — the step washed the "
+                + "key under its label (the dwell-wash contrast collapse).")
+            .That((stepCentre.R, stepCentre.G, stepCentre.B))
+            .IsEqualTo((restCentre.R, restCentre.G, restCentre.B));
+        Check.WithCustomMessage(
+                $"the fired key's centre is R{stepCentre.R},G{stepCentre.G},B{stepCentre.B}, not its "
+                + $"own fill R{Tokens.SurfaceKey.R},G{Tokens.SurfaceKey.G},B{Tokens.SurfaceKey.B}.")
+            .That((stepCentre.R, stepCentre.G, stepCentre.B))
+            .IsEqualTo((Tokens.SurfaceKey.R, Tokens.SurfaceKey.G, Tokens.SurfaceKey.B));
     }
 }

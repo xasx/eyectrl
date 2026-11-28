@@ -190,7 +190,7 @@ public class NoVisibleTestWindowGuardTests
             "Services/MagnifierFitDpiTests.cs", "Services/MagnifierFitWiringTests.cs"),
         Group(KeyboardHost,
             "Keyboard/KeyboardBoxTargetingProbeTests.cs", "Keyboard/KeyboardCategoryGridExclusionTests.cs", "Keyboard/KeyboardE1BarAndGeometryTests.cs",
-            "Keyboard/KeyboardE1PrivacyTests.cs", "Keyboard/KeyboardEmojiDwellFeedbackTests.cs", "Keyboard/KeyboardFitCapTests.cs",
+            "Keyboard/KeyboardE1PrivacyTests.cs", "Keyboard/KeyboardEmojiDwellFeedbackTests.cs", "Keyboard/KeyboardFiredStepTests.cs", "Keyboard/KeyboardFitCapTests.cs",
             "Keyboard/KeyboardGateProbeTests.cs",
             "Keyboard/KeyboardNeverMovesTests.cs", "Keyboard/KeyboardLockSignTests.cs", "Keyboard/KeyboardNextWordSlotTests.cs", "Keyboard/KeyboardPasswordBarTests.cs",
             "Keyboard/KeyboardPredictionBarLayoutTests.cs",

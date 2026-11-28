@@ -100,8 +100,16 @@ internal sealed class OverlayMessageCoordinator : CoordinatorBase
         Context.Messenger.Register<OverlayMessageCoordinator, ManualSelectionCloseMessage>(this, (_, message) =>
             Context.Dispatcher.BeginInvoke(() =>
             {
-                Context.ManualSelectionVM.LastCloseReason =
-                    message.CloseReason ?? MagnifierCloseReasons.EdgeClose;
+                // Mirror the backdrop path's guard: only a close that lands while manual selection
+                // is still the active view may name the exit. A no-seat continuation and a ✕ dwell
+                // can land in the same dispatcher turns, and the one that arrives after the state has
+                // already left must not relabel the exit. The exit call stays unconditional — from
+                // FreeLook it is a no-op, exactly as before.
+                if (im.CurrentState == InteractionState.ManualSelectionActive)
+                {
+                    Context.ManualSelectionVM.LastCloseReason =
+                        message.CloseReason ?? MagnifierCloseReasons.EdgeClose;
+                }
                 im.OnManualSelectionBack();
             }));
 

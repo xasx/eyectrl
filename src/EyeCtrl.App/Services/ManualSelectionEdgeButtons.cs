@@ -56,4 +56,28 @@ internal static class ManualSelectionEdgeButtons
                 AccessibleName: StringTable.Current.T("overlays.edge.recapture")),
         };
     }
+
+    /// <summary>
+    /// The two targets as physical hit discs — the same anchor, vertical offsets and radii the bar
+    /// builds its dwell targets from (<c>EdgeButtonBarViewModel.AddTarget</c>), resolved through
+    /// <see cref="Definitions"/> so no geometry is copied by hand. The no-seat auto-close resolves
+    /// this ONCE per session and treats a sample on either disc as "still here": aiming at
+    /// Recapture or ✕ is not leaving the magnifier, even though the bar sits beyond rim + margin.
+    /// </summary>
+    /// <param name="dwellMs">Carried into the definitions exactly as the bar was shown with it; the
+    /// discs themselves do not depend on the dwell.</param>
+    /// <returns>One entry per definition, in <see cref="Definitions"/> order.</returns>
+    internal static IReadOnlyList<(string Id, PhysicalPoint Center, double RadiusPhysical)> Targets(int dwellMs)
+    {
+        var anchor = ScreenGeometry.SharedRightEdgeExitAnchor();
+        var targets = new List<(string Id, PhysicalPoint Center, double RadiusPhysical)>(2);
+        foreach (var definition in Definitions(dwellMs))
+        {
+            targets.Add((
+                definition.Id,
+                new PhysicalPoint(anchor.X, anchor.Y + definition.VerticalOffset),
+                DpiHelper.LogicalToPhysicalX(definition.RadiusLogical)));
+        }
+        return targets;
+    }
 }

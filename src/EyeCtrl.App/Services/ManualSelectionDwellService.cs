@@ -69,6 +69,12 @@ public class ManualSelectionDwellService : IDisposable
     private long? _noSeatOutSince;
     private bool _noSeatCloseSent;
 
+    // The magnifier's own right-edge discs (✕ and Recapture), resolved once per session from the
+    // same definitions the bar is shown with. A sample on either is "still here" for the no-seat
+    // close: the bar is beyond rim + margin, but aiming at it is not leaving the magnifier (an
+    // unseated Recapture must be able to complete).
+    private IReadOnlyList<(string Id, PhysicalPoint Center, double RadiusPhysical)> _magnifierEdgeTargets = [];
+
     /// <summary>
     /// Onset window radius in DIP: K of the last <see cref="ManualSelectionSettings.StabilityWindowSize"/>
     /// samples must lie this close to the newest one before the anchor seats. A fixed, tight settle
@@ -127,6 +133,8 @@ public class ManualSelectionDwellService : IDisposable
         _seatHasFormed = false;
         _noSeatOutSince = null;
         _noSeatCloseSent = false;
+        _magnifierEdgeTargets = ManualSelectionEdgeButtons.Targets(
+            _settings.Dwell.ManualSelectionSideButtonDwellMs);
 
         // Create DwellDetector with cooldown disabled (we handle grace period separately)
         _dwellDetector = new DwellDetector(cooldownMs: 0, context: DwellContext.ManualSelection, sink: _sink);
@@ -185,6 +193,7 @@ public class ManualSelectionDwellService : IDisposable
         _manualSelectionCenter = null;
         _manualSelectionRadius = null;
         _noSeatOutSince = null;
+        _magnifierEdgeTargets = [];
         ClearCommitState();
 
         _logger.LogDebug("ManualSelection dwell tracking stopped");
@@ -216,6 +225,8 @@ public class ManualSelectionDwellService : IDisposable
         // Grace samples return before the bounds check, so an excursion that was running at the
         // recapture would otherwise swallow the bounds line of the next one after the new grace.
         _outsideBounds = false;
+        // The no-seat run is post-grace by contract: the new grace must not inherit the old run.
+        _noSeatOutSince = null;
 
         DispatchSafe(() => _messenger.Send(new ResetManualSelectionIndicatorMessage()), "recapture-reset");
 
@@ -329,9 +340,11 @@ public class ManualSelectionDwellService : IDisposable
     /// continuous run beyond the rim PLUS <see cref="ManualSelectionSettings.NoSeatCloseMarginLogical"/>
     /// that reaches the threshold closes the magnifier ONCE, through the same message the ✕ sends.
     /// The plain rim stays the bounds boundary (its reset is untouched); the margin only keeps a
-    /// hover just past the rim — the user still aiming — from counting as leaving. A sample between
-    /// the rim and the outer radius clears the run. The run is kept on device timestamps; a
-    /// gap-held sample is skipped before the bounds check, so it neither advances nor clears it.
+    /// hover just past the rim — the user still aiming — from counting as leaving, and a sample on
+    /// the magnifier's own ✕/Recapture discs counts as still here too (see
+    /// <see cref="IsOverMagnifierEdgeButton"/>). A sample between the rim and the outer radius
+    /// clears the run. The run is kept on device timestamps; a gap-held sample is skipped before
+    /// the bounds check, so it neither advances nor clears it.
     /// </summary>
     private void MaybeCloseNoSeat(PhysicalPoint pt, long ts)
     {
@@ -344,9 +357,10 @@ public class ManualSelectionDwellService : IDisposable
             return;
         }
 
-        if (!IsBeyondNoSeatOuterRadius(pt))
+        if (!IsBeyondNoSeatOuterRadius(pt) || IsOverMagnifierEdgeButton(pt))
         {
-            // Inside the margin (or back inside the rim): the excursion did not leave the magnifier.
+            // Inside the margin, or on the magnifier's own ✕/Recapture discs: the excursion did not
+            // leave the magnifier. Aiming at Recapture must be able to complete.
             _noSeatOutSince = null;
             return;
         }
@@ -387,6 +401,24 @@ public class ManualSelectionDwellService : IDisposable
         var dx = gazePoint.X - center.X;
         var dy = gazePoint.Y - center.Y;
         return (dx * dx + dy * dy) > (outerRadius * outerRadius);
+    }
+
+    /// <summary>
+    /// Whether the sample is on one of the magnifier's own right-edge discs (✕ or Recapture). They
+    /// live beyond rim + margin, but a gaze aimed at them has not left the magnifier — Recapture in
+    /// particular must be reachable in an unseated session. The discs are resolved once per session
+    /// from <see cref="ManualSelectionEdgeButtons.Targets"/>; no geometry is duplicated here.
+    /// </summary>
+    private bool IsOverMagnifierEdgeButton(PhysicalPoint gazePoint)
+    {
+        foreach (var (_, center, radiusPhysical) in _magnifierEdgeTargets)
+        {
+            var dx = gazePoint.X - center.X;
+            var dy = gazePoint.Y - center.Y;
+            if (dx * dx + dy * dy <= radiusPhysical * radiusPhysical)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>

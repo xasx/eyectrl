@@ -59,6 +59,28 @@ public class ManualSelectionCloseReasonTests
             .IsEqualTo(MagnifierCloseReasons.NoSeat);
     }
 
+    /// <summary>F4: a close that lands after the magnifier already left the active state must not
+    /// relabel the exit — the same state guard the backdrop path uses. This is the no-seat
+    /// continuation and a ✕ dwell landing in the same dispatcher turns.</summary>
+    [StaFact]
+    public void ACloseAfterTheStateLeft_DoesNotRelabelTheExit()
+    {
+        using var harness = Harness.Start();
+        harness.Messenger.Send(new ManualSelectionCloseMessage(MagnifierCloseReasons.NoSeat));
+        harness.Pump();
+        harness.CheckExactlyOneClosedLine(MagnifierCloseReasons.NoSeat);
+
+        // The ✕ in the race this guards: its close message arrives after the no-seat close already
+        // left ManualSelectionActive (FreeLook by now).
+        harness.Messenger.Send(new ManualSelectionCloseMessage());
+        harness.Pump();
+
+        Check.WithCustomMessage("A close that lands in FreeLook must not relabel the recorded exit.")
+            .That(harness.ManualSelectionVM.LastCloseReason)
+            .IsEqualTo(MagnifierCloseReasons.NoSeat);
+        Check.That(harness.ClosedLines()).HasSize(1);
+    }
+
     [StaFact]
     public void BackdropClose_LogsTheBackdropCloseReason()
     {

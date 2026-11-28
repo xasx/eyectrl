@@ -1,6 +1,7 @@
 namespace EyeCtrl.App.Tests.Services;
 
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using EyeCtrl.App.Services;
@@ -646,6 +647,18 @@ public class ManualSelectionDwellServiceTests
     {
         for (var i = 0; i < count; i++)
             SendGaze(point, i);
+    }
+
+    /// <summary>Runs this thread's dispatcher queue up to and including Background priority once —
+    /// enough for a continuation posted from another thread to run.</summary>
+    private void PumpDispatcher()
+    {
+        var frame = new DispatcherFrame();
+        _dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new DispatcherOperationCallback(f => ((DispatcherFrame)f).Continue = false),
+            frame);
+        Dispatcher.PushFrame(frame);
     }
 
     /// <summary>
@@ -1582,6 +1595,114 @@ public class ManualSelectionDwellServiceTests
 
         SendGaze(new PhysicalPoint(1000, 500), 43);         // 2150 ms: the second run reaches 1000 ms
         Check.That(close.Count).IsEqualTo(1);
+    }
+
+    /// <summary>
+    /// F1 (review-01 probe): a no-seat run open when a recapture fires must not survive the new
+    /// grace. The grace samples go back inside and return before the bounds check, so nothing can
+    /// clear the run there — the recapture itself must. Without that clear, the first post-grace
+    /// out sample at 1400 ms closes against the stale 300 ms start.
+    /// </summary>
+    [Fact]
+    public void ReviewProbe_RecaptureMidRun_DoesNotCarryTheStaleTimer()
+    {
+        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
+        var close = new CloseRecorder(_messenger);
+
+        // No seat; out of the rim from 0 to 1050 ms — a 750 ms post-grace run.
+        for (var i = 0; i < 22; i++)
+            SendGaze(new PhysicalPoint(1000, 500), i);
+        Check.That(close.Count).IsEqualTo(0);
+
+        _messenger.Send(new ManualSelectionRecaptureMessage());     // restarts the grace at 1100 ms
+
+        // Back INSIDE for the whole new grace (1100–1350 ms; grace samples never reach the bounds
+        // check, so this cannot clear the run through MaybeCloseNoSeat).
+        for (var i = 22; i < 28; i++)
+            SendGaze(new PhysicalPoint(500, 500), i);
+
+        // One out sample at 1400 ms: the first post-grace sample.
+        SendGaze(new PhysicalPoint(1000, 500), 28);
+
+        Check.WithCustomMessage(
+                "REVIEW PROBE: the first out sample after a recapture's grace must not close the magnifier.")
+            .That(close.Count).IsEqualTo(0);
+    }
+
+    /// <summary>F2 (a): an unseated session aiming at the Recapture disc — beyond rim + margin —
+    /// must never be auto-closed: the magnifier's own edge buttons count as "still here".</summary>
+    [Fact]
+    public void RecaptureDisc_Unseated_ForTwiceTheThreshold_NeverCloses()
+    {
+        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
+        var close = new CloseRecorder(_messenger);
+        var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
+            .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+
+        // The disc is far beyond rim (400) + margin (40); the exemption is what keeps this quiet.
+        var dx = recapture.Center.X - 500;
+        var dy = recapture.Center.Y - 500;
+        Check.WithCustomMessage("Setup: the Recapture disc must lie beyond rim + margin for this probe.")
+            .That(Math.Sqrt(dx * dx + dy * dy)).IsStrictlyGreaterThan(440);
+
+        for (var i = 0; i < 60; i++)
+            SendGaze(recapture.Center, i);                  // 3 s: more than two thresholds after the grace
+
+        Check.That(close.Count).IsEqualTo(0);
+    }
+
+    /// <summary>F2 (b): the disc clears the run, so leaving it starts a fresh threshold — the first
+    /// off-disc sample must not inherit the stay on the button.</summary>
+    [Fact]
+    public void LeavingTheRecaptureDisc_StartsAFreshThreshold()
+    {
+        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
+        var close = new CloseRecorder(_messenger);
+        var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
+            .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+
+        for (var i = 0; i < 30; i++)
+            SendGaze(recapture.Center, i);                  // 1.5 s on the disc, well past the threshold
+
+        // (0,500) is 500 px from the centre — beyond rim + margin, and far from the edge bar.
+        for (var i = 30; i <= 49; i++)
+            SendGaze(new PhysicalPoint(0, 500), i);         // 1500–2450 ms: 950 ms after leaving
+        Check.WithCustomMessage("The stay on the disc must not carry into the run after it.")
+            .That(close.Count).IsEqualTo(0);
+
+        SendGaze(new PhysicalPoint(0, 500), 50);            // 2500 ms: 1000 ms after leaving
+        Check.That(close.Count).IsEqualTo(1);
+        Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
+    }
+
+    /// <summary>F3: the torn-down guard on the POSTED close. Gaze arrives on another thread in
+    /// production, so DispatchSafe posts; ending the session before the dispatcher runs the
+    /// continuation must suppress both the close and its diagnostic line.</summary>
+    [Fact]
+    public void PostedNoSeatClose_AfterTheSessionEnded_SendsNothing()
+    {
+        _settings.Diagnostics.LogRingEvents = true;
+        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
+        var close = new CloseRecorder(_messenger);
+
+        for (var i = 0; i < 26; i++)
+            SendGaze(new PhysicalPoint(1000, 500), i);      // 0–1250 ms: one sample short
+
+        // The deciding sample arrives off the dispatcher thread, as gaze does in the app, so the
+        // close is POSTED rather than run inline.
+        Task.Run(() => _messenger.Send(new GazeCursorMovedMessage(
+                new PhysicalPoint(1000, 500), 26 * TargetingSampleSpacingUs)))
+            .GetAwaiter().GetResult();
+
+        // The session ends before the posted continuation runs.
+        _messenger.Send(new EndManualSelectionMessage());
+        PumpDispatcher();
+
+        Check.WithCustomMessage("A close posted before the session ended must not run after it.")
+            .That(close.Count).IsEqualTo(0);
+        Check.WithCustomMessage("A bailed close must not write its diagnostic line either.")
+            .That(_log.MagnifierLines().Where(l => l.Contains("no-seat close", StringComparison.Ordinal)))
+            .IsEmpty();
     }
 
     /// <summary>The margin is screen space like the hold radius: at 150 % scaling the rim is 600 px

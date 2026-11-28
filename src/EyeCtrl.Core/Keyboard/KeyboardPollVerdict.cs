@@ -38,10 +38,10 @@ public enum PollOutcome
 /// </summary>
 public sealed class KeyboardPollVerdict
 {
-    private sealed record State(int Generation, PollOutcome Outcome);
+    private sealed record State(int Generation, PollOutcome Outcome, PollOutcome LastDefinite);
 
     private readonly object _gate = new();
-    private volatile State _state = new(0, PollOutcome.NotPolled);
+    private volatile State _state = new(0, PollOutcome.NotPolled, PollOutcome.NotPolled);
 
     /// <summary>The latest applied outcome.</summary>
     public PollOutcome Current => _state.Outcome;
@@ -49,10 +49,21 @@ public sealed class KeyboardPollVerdict
     /// <summary>The generation of the latest applied outcome (0 before any).</summary>
     public int Generation => _state.Generation;
 
-    /// <summary>The poll saw a password field.</summary>
-    public bool IsSensitive => _state.Outcome == PollOutcome.Sensitive;
+    /// <summary>
+    /// The poll saw a password field, and nothing DEFINITE has said otherwise since. An
+    /// <see cref="PollOutcome.Unknown"/> answer after a Sensitive one changes nothing here: a poll that merely
+    /// could not answer learned nothing, so it must not lift the E1 mute, the re-open guard or the mirror
+    /// hygiene that the earlier definite "password" set. Only a definite NotSensitive (or "no element") poll
+    /// clears it.
+    /// </summary>
+    public bool IsSensitive =>
+        _state.Outcome == PollOutcome.Sensitive
+        || (_state.Outcome == PollOutcome.Unknown && _state.LastDefinite == PollOutcome.Sensitive);
 
-    /// <summary>The poll could not answer: the fail-closed gates treat it like a password field.</summary>
+    /// <summary>
+    /// The latest poll could not answer: the fail-closed gates (learning, the bar, the LM prompt) treat it like a
+    /// password field.
+    /// </summary>
     public bool IsUnknown => _state.Outcome == PollOutcome.Unknown;
 
     /// <summary>
@@ -66,7 +77,8 @@ public sealed class KeyboardPollVerdict
             State current = _state;
             if (generation <= current.Generation)
                 return (false, current.Outcome);
-            _state = new State(generation, outcome);
+            _state = new State(generation, outcome,
+                outcome is PollOutcome.Sensitive or PollOutcome.NotSensitive ? outcome : current.LastDefinite);
             return (true, current.Outcome);
         }
     }

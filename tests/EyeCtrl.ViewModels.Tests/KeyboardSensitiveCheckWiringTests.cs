@@ -104,6 +104,25 @@ public class KeyboardSensitiveCheckWiringTests
     }
 
     [Fact]
+    public async Task TheShowAndHideLines_EventField_IsTheDetectorAlone_NotThePollsVerdict()
+    {
+        // MUTANT PIN: the sitting reads "event=false poll=true" as "the event path missed it". A combined value
+        // would print event=true after the first poll and hide exactly that.
+        var log = new Capture();
+        var vm = New(log, new FakeSensitive { IsSensitiveActive = false }, new FakePoll { Read = () => true });
+
+        await vm.BeginSensitiveCheck("show").WaitAsync(TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+        await vm.BeginSensitiveCheck("hide").WaitAsync(TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+
+        var lines = log.Messages().Where(m => m.StartsWith("Sensitive check at", StringComparison.Ordinal)).ToArray();
+        Check.That(lines.Length).IsEqualTo(2);
+        Check.WithCustomMessage(string.Join(" | ", lines))
+            .That(lines.All(l => l.Contains("event=false poll=true", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Fact]
     public async Task TheCheck_DoesNotPollOnTheCallersThread()
     {
         using var release = new ManualResetEventSlim(false);

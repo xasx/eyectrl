@@ -475,31 +475,31 @@ public class KeyboardPollDecidesTests
     // ---- the typing path re-asks the field -----------------------------------------------------------
 
     [Fact]
-    public async Task TheTypingPath_PollsAtTheStartAndTheCommitOfEveryWord_AndNotInBetween()
+    public async Task TheTypingPath_PollsAtEveryTextKey_AndAtEveryCommit()
     {
-        // MUTANT PIN (drop the typing-path polls): without them a field switched to while the keyboard stays
-        // up is never re-checked.
+        // MUTANT PIN (word-open/commit-only polling): a gaze click into another field reaches no keyboard
+        // handler, so the word stays open across the switch and only a poll at EVERY text key can see it.
         using var rig = new Rig();
 
         await rig.TypeAsync("a");
         Check.WithCustomMessage("the first letter of a word polls").That(rig.Poll.Reads).IsEqualTo(1);
         await rig.TypeAsync("bc");
-        Check.WithCustomMessage("letters inside the word do not").That(rig.Poll.Reads).IsEqualTo(1);
+        Check.WithCustomMessage("so does every later letter of the word").That(rig.Poll.Reads).IsEqualTo(3);
         await rig.SpaceAsync();
-        Check.WithCustomMessage("the commit polls").That(rig.Poll.Reads).IsEqualTo(2);
+        Check.WithCustomMessage("the commit polls").That(rig.Poll.Reads).IsEqualTo(4);
         await rig.TypeAsync("d");
-        Check.That(rig.Poll.Reads).IsEqualTo(3);
+        Check.That(rig.Poll.Reads).IsEqualTo(5);
         rig.Vm.HandleEnter();
         await rig.Vm.LastSensitivePoll.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
-        Check.WithCustomMessage("Enter commits the word too").That(rig.Poll.Reads).IsEqualTo(4);
+        Check.WithCustomMessage("Enter commits the word too").That(rig.Poll.Reads).IsEqualTo(6);
     }
 
     [Fact]
     public async Task TheFirstWordAfterAPasswordField_KeepsItsFirstLetterInTheMirror()
     {
-        // The poll about the NEW field lands one key after the word opened. Ending the session on that late
-        // "not sensitive" would drop the first letter from the mirror, and a pick would then delete one
-        // character too few ("hhallo").
+        // The poll about the NEW field lands one key after the key it was started for. Ending the session on that
+        // late "not sensitive" would drop that key from the mirror, and a pick would then delete one character
+        // too few ("hhallo").
         using var rig = new Rig();
         var inPasswordField = true;
         rig.Poll.Read = () => inPasswordField;
@@ -516,35 +516,183 @@ public class KeyboardPollDecidesTests
             .That(rig.Vm.RecentText).IsEqualTo("");
     }
 
-    [Fact]
-    public async Task SwitchingFiveTimesBetweenAPasswordAndANormalField_LocksEveryTimeAndNeverOffersAWord()
+    /// <summary>
+    /// PW1 as the owner does it: two letters, a gaze click into the other field, two letters again, with NO Space
+    /// in between (the owner never presses Space in a password field). The word therefore stays open across every
+    /// switch. <paramref name="renderBetweenKeys"/> mimics the window, which asks for suggestions (and so sees a
+    /// verdict change) on every gaze sample.
+    /// </summary>
+    private static async Task FiveSwitchesWithoutSpace(bool renderBetweenKeys)
     {
-        // The PW1 sitting in miniature: the keyboard stays up, the focus switches between field 1 (password)
-        // and field 2 (normal). The poll answers for whichever field has focus; the event path never helps.
         using var rig = new Rig();
         var inPasswordField = false;
         rig.Poll.Read = () => inPasswordField;
 
-        for (var round = 0; round < 5; round++)
+        async Task Key(string k)
         {
-            inPasswordField = true;                       // click into field 1
-            await rig.TypeAsync("ha");                    // the first letter's poll lands before the next key
-            Check.WithCustomMessage($"round {round}: locked in the password field").That(rig.Vm.IsSuggestionsLocked).IsTrue();
-            Check.WithCustomMessage($"round {round}: no word in field 1").That(rig.Vm.GetSuggestionsWithContext()).IsEmpty();
-            await rig.TypeAsync("x");
-            await rig.SpaceAsync();
-
-            inPasswordField = false;                      // click into field 2
-            await rig.TypeAsync("ha");
-            Check.WithCustomMessage($"round {round}: unlocked in the normal field").That(rig.Vm.IsSuggestionsLocked).IsFalse();
-            Check.WithCustomMessage($"round {round}: words in field 2")
-                .That(rig.Vm.GetSuggestionsWithContext().Select(r => r.Word)).Contains("hallo");
-            await rig.TypeAsync("y");
-            await rig.SpaceAsync();
+            if (!renderBetweenKeys)
+            {
+                await rig.TypeAsync(k);
+                return;
+            }
+            // The window asks for suggestions on every gaze sample: once right after the key (the poll is still
+            // running) and again after it landed.
+            rig.Vm.ActivateKey(k, null);
+            rig.Vm.GetSuggestionsWithContext();
+            await rig.Vm.LastSensitivePoll.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
+            rig.Vm.GetSuggestionsWithContext();
         }
 
-        Check.WithCustomMessage("the word typed in field 1 was never learned: " + string.Join(",", rig.LearnedWords))
-            .That(rig.LearnedWords).Not.Contains("hax");
-        Check.WithCustomMessage("the word typed in field 2 was learned").That(rig.LearnedWords).Contains("hay");
+        for (var round = 0; round < 5; round++)
+        {
+            inPasswordField = true;                                   // gaze-click into field 1
+            await Key("x");
+            await Key("q");
+            Check.WithCustomMessage($"round {round}: locked in the password field")
+                .That(rig.Vm.IsSuggestionsLocked).IsTrue();
+            Check.WithCustomMessage($"round {round}: never a word in field 1")
+                .That(rig.Vm.GetSuggestionsWithContext()).IsEmpty();
+
+            inPasswordField = false;                                  // gaze-click into field 2, the word is still open
+            await Key("h");
+            await Key("a");
+            Check.WithCustomMessage($"round {round}: unlocked in the normal field")
+                .That(rig.Vm.IsSuggestionsLocked).IsFalse();
+            Check.WithCustomMessage($"round {round}: words in field 2")
+                .That(rig.Vm.GetSuggestionsWithContext().Select(r => r.Word)).Contains("hallo");
+            Check.WithCustomMessage($"round {round}: the mirror holds exactly what field 2 received")
+                .That(rig.Vm.CurrentInput).IsEqualTo("ha");
+        }
+
+        await rig.SpaceAsync();
+        Check.WithCustomMessage("the word typed in field 2 is learned").That(rig.LearnedWords).Contains("ha");
+        Check.WithCustomMessage("nothing typed in field 1 was ever learned: " + string.Join(",", rig.LearnedWords))
+            .That(rig.LearnedWords.Any(w => w.Contains('x') || w.Contains('q'))).IsFalse();
+    }
+
+    [Fact]
+    public Task SwitchingFiveTimesWithoutSpace_LocksEveryTimeAndNeverOffersAWord_WithTheWindowRenderingBetweenKeys() =>
+        FiveSwitchesWithoutSpace(renderBetweenKeys: true);
+
+    [Fact]
+    public Task SwitchingFiveTimesWithoutSpace_LocksEveryTimeAndNeverOffersAWord_WithOnlyTheKeyHandlersSeeingTheChange() =>
+        FiveSwitchesWithoutSpace(renderBetweenKeys: false);
+
+    // ---- a commit never learns what the poll cannot vouch for ---------------------------------------
+
+    [Fact]
+    public async Task AWordTypedWhileTheVerdictWasUnknown_IsNeverLearned_EvenWhenALaterPollClearsIt()
+    {
+        // MUTANT PIN (drop the per-word taint): the verdict is clear again at the commit, but the word was typed
+        // while the poll could not vouch for the field.
+        using var rig = new Rig();
+        var answers = new Queue<Func<bool?>>(new Func<bool?>[]
+        {
+            () => false,                                                  // show
+            () => throw new InvalidOperationException("UIA fault"),       // key 1: unknown
+            () => false,                                                  // key 2 (typed under unknown): clear again
+            () => false,                                                  // key 3
+        });
+        rig.Poll.Read = () => answers.Count > 0 ? answers.Dequeue()() : false;
+        await rig.ShowAsync();
+
+        await rig.TypeAsync("zeb");
+        Check.WithCustomMessage("arrange: the verdict is clear again at the commit")
+            .That(rig.Vm.IsSuggestionsLocked).IsFalse();
+        await rig.SpaceAsync();
+        Check.WithCustomMessage("learned: " + string.Join(",", rig.LearnedWords)).That(rig.LearnedWords).IsEmpty();
+
+        await rig.TypeAsync("rab");
+        await rig.SpaceAsync();
+        Check.WithCustomMessage("the next, clean word is learned normally").That(rig.LearnedWords).Contains("rab");
+    }
+
+    [Fact]
+    public async Task ACommitWhoseLastKeyPollHasNotLanded_LearnsNothing()
+    {
+        // MUTANT PIN (drop the landed-poll condition): the word's last key was typed, its poll is still running,
+        // and the Space commits before it can say which field the word went into.
+        using var rig = new Rig();
+        rig.Poll.Read = () => false;
+        await rig.ShowAsync();
+        await rig.TypeAsync("zebra");
+
+        using var release = new ManualResetEventSlim(false);
+        using var started = new ManualResetEventSlim(false);
+        rig.Poll.Read = () => { started.Set(); release.Wait(HangGuard); return false; };
+        try
+        {
+            rig.Vm.ActivateKey("s", null);
+            Check.That(started.Wait(HangGuard, TestContext.Current.CancellationToken)).IsTrue();
+
+            rig.Vm.HandleSpace();
+
+            Check.WithCustomMessage("learned: " + string.Join(",", rig.LearnedWords)).That(rig.LearnedWords).IsEmpty();
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    // ---- unknown never clears an earlier "sensitive" ------------------------------------------------------
+
+    [Fact]
+    public async Task AnUnknownPollAfterASensitiveOne_KeepsTheSensitiveState_AndTheLockStays()
+    {
+        // MUTANT PIN (unknown overwrites sensitive): E1's per-key mute, the re-open guard and the mirror hygiene
+        // all read SensitiveNow, and a poll that merely could not answer learned nothing.
+        using var rig = new Rig();
+        rig.Poll.Read = () => true;
+        await rig.ShowAsync();
+        Check.That(rig.Vm.IsSensitiveContext).IsTrue();
+
+        rig.Poll.Read = () => throw new InvalidOperationException("UIA fault");
+        await rig.Vm.BeginSensitiveCheck("hide");
+
+        Check.WithCustomMessage("the sensitive state must survive an unanswered poll")
+            .That(rig.Vm.IsSensitiveContext).IsTrue();
+        Check.That(rig.Vm.IsSuggestionsLocked).IsTrue();
+
+        rig.Poll.Read = () => false;                                       // a DEFINITE answer clears it
+        await rig.Vm.BeginSensitiveCheck("show");
+        Check.That(rig.Vm.IsSensitiveContext).IsFalse();
+        Check.That(rig.Vm.IsSuggestionsLocked).IsFalse();
+    }
+
+    [Fact]
+    public async Task AnUnknownPollAfterANotSensitiveOne_IsNotSensitive_ButStillFailsClosed()
+    {
+        // MUTANT PIN (unknown counts as sensitive): the ticket's "unknown" must not add the E1 mute.
+        using var rig = new Rig();
+        rig.Poll.Read = () => false;
+        await rig.ShowAsync();
+
+        rig.Poll.Read = () => throw new InvalidOperationException("UIA fault");
+        await rig.Vm.BeginSensitiveCheck("hide");
+
+        Check.That(rig.Vm.IsSensitiveContext).IsFalse();
+        Check.That(rig.Vm.IsSuggestionsLocked).IsTrue();
+    }
+
+    [Fact]
+    public async Task TheE1MuteHoldsAcrossAnUnknownPoll_InAPasswordFieldTheEventPathMissed()
+    {
+        // The keyboard review's probe: poll says password, then one poll fails; type "pw1" and commit. Nothing
+        // may be left in the mirror to be reported, re-opened or learned.
+        using var rig = new Rig();
+        rig.Poll.Read = () => true;
+        await rig.ShowAsync();
+        rig.Poll.Read = () => throw new InvalidOperationException("UIA fault");
+        await rig.Vm.BeginSensitiveCheck("hide");
+
+        await rig.TypeAsync("pw1");
+        await rig.SpaceAsync();
+
+        Check.That(rig.Vm.IsSensitiveContext).IsTrue();
+        AssertNothingLearned(rig, "an unanswered poll in a password field");
+        rig.Vm.HandleBackspace();
+        Check.WithCustomMessage("the re-open guard holds: nothing of the password comes back")
+            .That(rig.Vm.CurrentInput).IsEqualTo("");
     }
 }

@@ -88,7 +88,7 @@ public sealed class KeyboardSensitiveCheck
 
     /// <summary>
     /// Starts one check and returns immediately. <paramref name="evt"/> is the detector's verdict in the same
-    /// moment — evidence to compare, never an input. <paramref name="counts"/> is the detector's live
+    /// moment, logged beside the poll (the detector alone, never the combined state). <paramref name="counts"/> is the detector's live
     /// focus-event tally (F3a: a sitting's log is read while EyeCtrl runs, before the exit line exists). The
     /// returned task completes after the line is logged and never faults; a caller on a path that must not wait
     /// (the keyboard's show/hide) must not await it.

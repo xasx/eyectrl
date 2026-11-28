@@ -170,6 +170,54 @@ public class KeyboardPollVerdictTests
         Check.That(verdict.Current).IsEqualTo(PollOutcome.NotSensitive);
     }
 
+    // ---- unknown never clears an earlier "sensitive" ------------------------------------------------
+
+    [Fact]
+    public void AnUnknownAfterASensitive_KeepsTheSensitiveState_AndOnlyADefiniteAnswerClearsIt()
+    {
+        // MUTANT PIN (unknown overwrites sensitive): a poll that could not answer learned nothing.
+        var verdict = new KeyboardPollVerdict();
+
+        verdict.Apply(1, PollOutcome.Sensitive);
+        verdict.Apply(2, PollOutcome.Unknown);
+
+        Check.That(verdict.Current).IsEqualTo(PollOutcome.Unknown);
+        Check.That(verdict.IsUnknown).IsTrue();
+        Check.WithCustomMessage("still the password field").That(verdict.IsSensitive).IsTrue();
+
+        verdict.Apply(3, PollOutcome.Unknown);
+        Check.WithCustomMessage("any number of unknowns").That(verdict.IsSensitive).IsTrue();
+
+        verdict.Apply(4, PollOutcome.NotSensitive);
+        Check.That(verdict.IsSensitive).IsFalse();
+        Check.That(verdict.IsUnknown).IsFalse();
+    }
+
+    [Fact]
+    public void AnUnknownAfterANotSensitive_IsNotSensitive_ButIsUnknown()
+    {
+        // MUTANT PIN (unknown counts as sensitive): "unknown" fails closed for learning, the bar and the LM
+        // prompt only; it must not add the sensitive-only protections.
+        var verdict = new KeyboardPollVerdict();
+
+        verdict.Apply(1, PollOutcome.NotSensitive);
+        verdict.Apply(2, PollOutcome.Unknown);
+
+        Check.That(verdict.IsSensitive).IsFalse();
+        Check.That(verdict.IsUnknown).IsTrue();
+    }
+
+    [Fact]
+    public void AnUnknownFromTheStart_IsNotSensitive()
+    {
+        var verdict = new KeyboardPollVerdict();
+
+        verdict.Apply(1, PollOutcome.Unknown);
+
+        Check.That(verdict.IsSensitive).IsFalse();
+        Check.That(verdict.IsUnknown).IsTrue();
+    }
+
     // ---- staleness (#396 generation) ---------------------------------------------------------------
 
     [Fact]

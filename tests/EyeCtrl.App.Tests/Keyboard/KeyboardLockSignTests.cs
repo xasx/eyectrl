@@ -226,6 +226,64 @@ public class KeyboardLockSignTests
         finally { p.Dispose(); }
     }
 
+    private static int DwellTargetCount(KeyboardWindow window)
+    {
+        // Gaze picks go through the prediction DwellDetector's targets, not WPF hit testing, so IsHitTestVisible
+        // proves nothing: run the geometry pass that registers them and count what it registered.
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(KeyboardWindow).GetMethod("UpdatePredictionTargetPositions", flags)!.Invoke(window, null);
+        var detector = typeof(KeyboardWindow).GetField("_predictionDwellDetector", flags)!.GetValue(window)!;
+        var targets = (System.Collections.IEnumerable)detector.GetType().GetProperty("Targets")!.GetValue(detector)!;
+        return targets.Cast<object>().Count();
+    }
+
+    [StaFact]
+    public void TheGeometryPass_RegistersTargetsForWords_SoTheLockedZeroBelowIsNotVacuous()
+    {
+        var p = Probe.Open();
+        try
+        {
+            p.Poll.Read = () => false;
+            p.PollAt();
+            foreach (var ch in new[] { "h", "e", "l" }) { p.Vm.ActivateKey(ch, null); p.Window.UpdatePredictions(); }
+            p.Content.UpdateLayout();
+
+            var cell0 = (FrameworkElement)p.Window.PredictionBar.Children[0];
+            // A pass that bails on an unarranged cell is retried by the window on the next gaze sample; do the same.
+            for (var attempt = 0; attempt < 5 && DwellTargetCount(p.Window) == 0; attempt++)
+            {
+                p.Content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                p.Content.Arrange(new Rect(p.Content.DesiredSize));
+                p.Content.UpdateLayout();
+            }
+            Check.WithCustomMessage($"control: the pass must register a target per word (rendered={p.Rendered().Count}, "
+                    + $"cells={p.Window.PredictionBar.Children.Count}, cell0={cell0.ActualWidth}x{cell0.ActualHeight}, "
+                    + $"source={PresentationSource.FromVisual(cell0) is not null})")
+                .That(DwellTargetCount(p.Window)).IsStrictlyGreaterThan(0);
+        }
+        finally { p.Dispose(); }
+    }
+
+    [StaFact]
+    public void TheLock_IsNeverADwellTarget()
+    {
+        // MUTANT PIN (the lock registered as pred_0): a gaze dwell on the lock must never be pickable.
+        var p = Probe.Open();
+        try
+        {
+            p.Poll.Read = () => true;
+            p.PollAt();
+            p.Window.UpdatePredictions();
+            p.Content.UpdateLayout();
+            Check.WithCustomMessage("arrange: the lock is on screen").That(p.LockCells().Count).IsEqualTo(1);
+
+            Check.That(DwellTargetCount(p.Window)).IsEqualTo(0);
+            p.Gaze(1_000_000);
+            Check.WithCustomMessage("still none after a gaze sample").That(DwellTargetCount(p.Window)).IsEqualTo(0);
+        }
+        finally { p.Dispose(); }
+    }
+
     [StaFact]
     public void APickOnTheLockedBar_SendsNothing()
     {

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using EyeCtrl.App.Tests;
 
 /// <summary>
@@ -195,26 +196,23 @@ public class CrashDialogWiringRatchetTests
     }
 
     /// <summary>
-    /// Review-02 n1 of #380, review-01 F1a/F1b/F1c of D2: every field initializer on the class
-    /// level — instance or static, in ANY <c>partial class App</c> file — runs BEFORE the
-    /// constructor body, so the first-statement ratchet is blind to them (its own mutant,
-    /// <c>Assembly.Load</c> in an initializer, survived the whole review). The flagged set must
-    /// equal EXACTLY the one known trivial initializer — a substring/type allow-list let
-    /// <c>RollingFaultBudget _e2 = new(File.ReadAllText(...).Length, ...)</c>, real I/O, slip
-    /// through (F1a) — so any addition is a deliberate edit of that single equality, like
-    /// moving the statement below the Disable call. Detection: any '(' in the initializer
-    /// counts as a call (an identifier call, a typed or target-typed <c>new</c>, and the
-    /// generic form <c>Foo&lt;T&gt;()</c> — e.g. <c>Log.ForContext&lt;App&gt;()</c> — alike,
-    /// F1b), except the parameter parens of a leading <c>() =&gt;</c> lambda whose body is
-    /// still scanned; and a '.' counts as a member read, so the no-paren
-    /// <c>= Some.SideEffectingProperty;</c> getter invocation is caught too. The one known
-    /// statement: <see cref="RollingFaultBudget"/>'s budget — a sealed class holding an int, a
-    /// long, a <c>Func&lt;long&gt;</c> and a <c>Queue&lt;long&gt;</c> it allocates; its
-    /// constructor only assigns those fields, does no I/O, and lives in EyeCtrl.Core, the same
-    /// assembly <c>CrashDialogPolicy</c> needs anyway (review-02 of #380 under F1; D2 review-01
-    /// F2). The scan reads comment-stripped source as text — a false flag (a string literal
-    /// that looks like a call) fails visibly here and is a prompt to refine, never a silent
-    /// pass.
+    /// Review-02 n1 of #380, review-01 F1a/F1b/F1c and review-02 G1 of D2: every field
+    /// initializer on the class level — instance or static, in ANY <c>partial class App</c>
+    /// file — runs BEFORE the constructor body, so the first-statement ratchet is blind to them
+    /// (its own mutant, <c>Assembly.Load</c> in an initializer, survived the whole review). The
+    /// triviality rule is INVERTED (G1): only a literal — or a parameterless <c>() =&gt;</c>
+    /// lambda over one — is trivial; EVERYTHING else is flagged and must equal EXACTLY the one
+    /// known initializer statement, so no shape the scan never anticipated can pass (the
+    /// per-feature rules — '(', '.', 'new' — missed the unqualified getter read
+    /// <c>_e4 = EarlyProbe</c>). The flagged set must equal EXACTLY that statement, so any
+    /// addition is a deliberate edit of the equality, like moving the statement below the
+    /// Disable call. The one known statement: <see cref="RollingFaultBudget"/>'s budget — a
+    /// sealed class holding an int, a long, a <c>Func&lt;long&gt;</c> and a
+    /// <c>Queue&lt;long&gt;</c> it allocates; its constructor only assigns those fields, does
+    /// no I/O, and lives in EyeCtrl.Core, the same assembly <c>CrashDialogPolicy</c> needs
+    /// anyway (review-02 of #380 under F1; D2 review-01 F2). The scan reads comment-stripped
+    /// source as text — a false flag (a string literal that looks like a call) fails visibly
+    /// here and is a prompt to refine, never a silent pass.
     /// </summary>
     [Fact]
     public void App_FieldInitializers_ThatRunBeforeTheConstructorBody_StayTrivial()
@@ -243,9 +241,10 @@ public class CrashDialogWiringRatchetTests
         "private readonly RollingFaultBudget _dispatcherFaultBudget = new(10, TimeSpan.FromSeconds(60))";
 
     /// <summary>
-    /// Every .cs file under src/EyeCtrl.App (obj/ and bin/ excluded) whose comment-stripped
-    /// source declares <c>partial class App</c> — today exactly App.xaml.cs, and this scan is
-    /// what pins "App is a single partial file" instead of assuming it (review-01 F1c).
+    /// Every .cs file under src/EyeCtrl.App (obj/ and bin/ excluded) that declares
+    /// <c>partial class App</c> as a whole word — 'partial class AppShell' must not match
+    /// (review-02 G4) — today exactly App.xaml.cs. This scan is what pins "App is a single
+    /// partial file" instead of assuming it (review-01 F1c).
     /// </summary>
     private static List<string> AppPartialSources()
     {
@@ -254,7 +253,7 @@ public class CrashDialogWiringRatchetTests
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
                 && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
             .Select(f => (Path: f, Text: SourceScanner.StripComments(File.ReadAllText(f))))
-            .Where(p => p.Text.Contains("partial class App", StringComparison.Ordinal))
+            .Where(p => Regex.IsMatch(p.Text, @"\bpartial\s+class\s+App\b"))
             .Select(p => p.Path)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
@@ -288,8 +287,8 @@ public class CrashDialogWiringRatchetTests
                 if (closeParen >= 0 && brace >= 0 && closeParen < brace)
                 {
                     string between = source[closeParen..brace];
-                    if (between.Contains(": this(", StringComparison.Ordinal)
-                        || between.Contains(": base(", StringComparison.Ordinal))
+                    // G2: whitespace-tolerant — ':this(' / ': this (' evade a literal Contains.
+                    if (Regex.IsMatch(between, @"^\)\s*:\s*(this|base)\s*\("))
                     {
                         offenders.Add($"{Path.GetFileName(file)}: {Normalize(between)}");
                     }
@@ -369,11 +368,16 @@ public class CrashDialogWiringRatchetTests
     }
 
     /// <summary>
-    /// True for a class-level statement whose initializer has side effects: an assignment (not
-    /// <c>=&gt;</c>, <c>==</c>, …) whose right-hand side invokes or reads a member, skipping
-    /// <c>const</c> (compile-time only), <c>extern</c> declarations (an attribute's named
-    /// arguments are not runtime code), and expression-bodied members (<c>=&gt;</c> before the
-    /// assignment).
+    /// True for a class-level statement whose initializer is NOT provably trivial (review-02 G1
+    /// of D2: the rule is INVERTED — list the trivial shapes, flag everything else — so a shape
+    /// the scan never anticipated cannot slip through, e.g. an unqualified same-class property
+    /// getter <c>_e4 = EarlyProbe</c>, which has no '(', '.' or 'new'). Trivial: a literal
+    /// (<c>true</c>/<c>false</c>/<c>null</c>/<c>default</c>, numeric, string, char — with a
+    /// trailing null-forgiving '<c>!</c>' allowed) or a parameterless <c>() =&gt;</c> lambda
+    /// over a literal. Skipped outright: <c>extern</c> declarations (an attribute's named
+    /// arguments are not runtime code) and expression-bodied members (<c>=&gt;</c> before the
+    /// assignment). The <c>const</c> skip looks only at the declaration part (review-02 G3: a
+    /// string literal holding "const " in the INITIALIZER must not suppress the scan).
     /// </summary>
     private static bool IsSideEffectingInitializer(string statement)
     {
@@ -388,13 +392,48 @@ public class CrashDialogWiringRatchetTests
         if (arrow >= 0 && arrow < assignment)
             return false;
 
-        // 'const' sits among the declaration modifiers (statement text never contains it
-        // otherwise): a const initializer is compile-time, not runtime code.
-        if (statement.Contains("const ", StringComparison.Ordinal))
+        // G3: 'const' must be a token of the DECLARATION part; its initializer is compile-time.
+        if (statement[..assignment]
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Any(token => token == "const"))
+        {
             return false;
+        }
 
-        string initializer = statement[(assignment + 1)..];
-        return HasCall(initializer) || HasMemberRead(initializer);
+        return !IsTrivialLiteral(statement[(assignment + 1)..]);
+    }
+
+    /// <summary>
+    /// True if the whole initializer expression is a literal — the only shapes that cannot run
+    /// code while the WER crash dialog is still on (review-02 G1). A parameterless
+    /// <c>() =&gt;</c> lambda is trivial when its BODY is (creating it invokes nothing);
+    /// <c>() =&gt; SomeGetter()</c> is not.
+    /// </summary>
+    private static bool IsTrivialLiteral(string initializer)
+    {
+        string t = initializer.Trim();
+
+        // A trailing null-forgiving operator stays trivial: '= null!' is today's common form.
+        t = t.TrimEnd('!').TrimEnd();
+
+        if (t is "true" or "false" or "null" or "default")
+            return true;
+
+        if (NumericLiteral.IsMatch(t) || CharLiteral.IsMatch(t))
+            return true;
+
+        // A plain or verbatim string literal ('$"-{interp}"' and raw strings stay flagged).
+        if ((t.StartsWith("\"") || t.StartsWith("@\"")) && t.EndsWith("\""))
+            return true;
+
+        if (t.StartsWith("("))
+        {
+            int arrow = t.IndexOf("=>", StringComparison.Ordinal);
+            if (arrow >= 0 && t[..arrow].Trim() == "()")
+                return IsTrivialLiteral(t[(arrow + 2)..]);
+        }
+
+        return false;
     }
 
     /// <summary>The first '=' that is an assignment: not '=>' and not part of '==', '+=', … .</summary>
@@ -417,36 +456,9 @@ public class CrashDialogWiringRatchetTests
         return -1;
     }
 
-    /// <summary>
-    /// True if the initializer invokes anything: every <c>(</c> counts — an identifier call, a
-    /// typed or target-typed <c>new</c>, and the <c>(</c> of a generic call like
-    /// <c>Foo&lt;T&gt;()</c> or <c>Log.ForContext&lt;App&gt;()</c> (review-01 F1b: the old
-    /// identifier-before-paren rule could not see <c>&gt;(</c>) — except the parameter parens
-    /// of a leading <c>() =&gt;</c> lambda, whose body is still scanned.
-    /// </summary>
-    private static bool HasCall(string initializer)
-    {
-        string trimmed = initializer.TrimStart();
+    private static readonly Regex NumericLiteral = new(
+        @"^[+-]?(\d[\d_]*|0[xX][0-9a-fA-F_]+)(\.\d[\d_]*)?([eE][+-]?\d+)?(u|U|l|L|ul|UL|f|F|d|D|m|M)?$",
+        RegexOptions.Compiled);
 
-        // A parameterless '() =>' lambda creation invokes nothing when created; skip its
-        // parameter parens but scan the body: '() => Something()' must still be flagged.
-        if (trimmed.StartsWith("()", StringComparison.Ordinal))
-        {
-            int arrow = trimmed.IndexOf("=>", StringComparison.Ordinal);
-            if (arrow >= 0 && trimmed[2..arrow].All(char.IsWhiteSpace))
-                return trimmed.IndexOf('(', arrow + 2) >= 0;
-        }
-
-        return trimmed.IndexOf('(') >= 0;
-    }
-
-    /// <summary>
-    /// True if the initializer allocates explicitly or READS a member: a '.' covers the
-    /// no-paren getter invocation <c>= Some.SideEffectingProperty;</c> (review-01 F1,
-    /// seen-by-reading), 'new ' the explicit allocation (target-typed 'new(' is caught by
-    /// <see cref="HasCall"/>'s paren rule).
-    /// </summary>
-    private static bool HasMemberRead(string initializer) =>
-        initializer.Contains("new ", StringComparison.Ordinal)
-        || initializer.Contains('.', StringComparison.Ordinal);
+    private static readonly Regex CharLiteral = new(@"^'(\\.|[^\\'])'$", RegexOptions.Compiled);
 }

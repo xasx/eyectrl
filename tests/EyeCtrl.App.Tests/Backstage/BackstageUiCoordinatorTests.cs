@@ -196,6 +196,7 @@ public class BackstageUiCoordinatorTests
         h.Coordinator.CloseBackstage();
 
         Check.That(h.Coordinator.IsOpen).IsFalse();
+        Check.That(h.Coordinator.IdleTimerRunningForTest).IsFalse();
         Check.That(h.Modal.BackstageOpen).IsFalse();
         Check.That(h.Cursor.Shows).IsEqualTo(0);   // the ring stays hidden under Settings
 
@@ -374,6 +375,7 @@ public class BackstageUiCoordinatorTests
         Check.That(StaTestPump.PumpUntil(() => !h.Coordinator.IsOpen, TimeSpan.FromSeconds(2))).IsTrue();
         Check.That(h.Modal.BackstageOpen).IsFalse();
         Check.That(h.Cursor.Shows).IsEqualTo(1);
+        Check.That(h.Coordinator.IdleTimerRunningForTest).IsFalse();
     }
 
     [StaFact]

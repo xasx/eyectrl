@@ -189,6 +189,32 @@ public class BackstageWindowTests
         Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
     }
 
+    /// <summary>
+    /// Wave D: the final-seconds notice is the production accent pill, rendering the ruled English
+    /// with its non-breaking space between the number and the unit, and it disappears at 0. The
+    /// German twin is measured by the German fit gate and resolved from the shipped file.
+    /// </summary>
+    [StaFact]
+    public void AutoCloseCountdown_RendersTheRuledText_AndHidesAtZero()
+    {
+        using var h = new Harness();
+        var host = (ContentControl)h.Window.FindName("AutoCloseBadgeHost");
+        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+
+        h.Window.SetAutoCloseCountdown(10);
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(10);
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsEqualTo("Menu closes in 10\u00A0s");
+
+        h.Window.SetAutoCloseCountdown(9);
+        Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(9);
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsEqualTo("Menu closes in 9\u00A0s");
+
+        h.Window.SetAutoCloseCountdown(0);
+        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(0);
+    }
+
     [StaFact]
     public void Clock_IsReadOnly_AndAddsNoGazeTarget()
     {

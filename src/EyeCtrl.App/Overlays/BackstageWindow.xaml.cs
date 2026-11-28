@@ -141,6 +141,9 @@ public partial class BackstageWindow : OverlayWindow
 
     private DwellArcButton? _closeDisc;
     private Border? _pausedBadge;
+    private Border? _autoCloseBadge;
+    private TextBlock? _autoCloseLabel;
+    private int _autoCloseSeconds;
     private readonly Dictionary<string, ActionCardFace> _cards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ModalChoiceFace> _modalChoices = new(StringComparer.Ordinal);
     private readonly HashSet<string> _registeredChoiceIds = new(StringComparer.Ordinal);
@@ -238,6 +241,54 @@ public partial class BackstageWindow : OverlayWindow
     /// <summary>Test read of the rendered time/date, without reaching through FindName.</summary>
     internal string ClockTimeForTest => ClockTimeText.Text;
     internal string ClockDateForTest => ClockDateText.Text;
+
+    /// <summary>Test seam: the whole second the auto-close pill is showing, or 0 when hidden.</summary>
+    internal int AutoCloseCountdownSecondsForTest => _autoCloseSeconds;
+
+    /// <summary>Test seam: the pill's rendered text (null before the first countdown).</summary>
+    internal string? AutoCloseCountdownTextForTest => _autoCloseLabel?.Text;
+
+    /// <summary>
+    /// Wave D: renders the final-seconds notice, or hides it when <paramref name="seconds"/> is 0.
+    /// The pill is the same production <see cref="BuildStatusBadge"/> control the status strip
+    /// uses, so the <c>backstageBadge</c> fit class measures the face the owner actually sees.
+    /// Change-only, like <see cref="RefreshClock"/>: a same-second tick touches no text.
+    /// </summary>
+    internal void SetAutoCloseCountdown(int seconds)
+    {
+        if (seconds <= 0)
+        {
+            if (_autoCloseSeconds == 0)
+                return;
+
+            _autoCloseSeconds = 0;
+            AutoCloseBadgeHost.Content = null;
+            AutoCloseBadgeHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (seconds == _autoCloseSeconds && AutoCloseBadgeHost.Content is not null)
+            return;
+
+        var text = StringTable.Current.T("overlays.backstage.autoClose.countdown", seconds);
+        if (_autoCloseBadge is null)
+        {
+            _autoCloseBadge = BuildStatusBadge(text, accent: true);
+            _autoCloseLabel = (TextBlock)_autoCloseBadge.Child;
+            AutomationProperties.SetAutomationId(_autoCloseBadge, "Backstage_AutoCloseCountdown");
+        }
+        else
+        {
+            _autoCloseLabel!.Text = text;
+        }
+
+        // BuildStatusBadge stamped the first text on the automation name; keep it current as the
+        // number counts down.
+        AutomationProperties.SetName(_autoCloseBadge, text);
+        _autoCloseSeconds = seconds;
+        AutoCloseBadgeHost.Content = _autoCloseBadge;
+        AutoCloseBadgeHost.Visibility = Visibility.Visible;
+    }
 
     /// <summary>
     /// Wires the window to its view model and the coordinator's actions. A fresh window is built

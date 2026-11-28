@@ -566,6 +566,10 @@
     "text": "{0}% {1}",
     "src": "3dfdbbd4"
   },
+  "overlays.backstage.autoClose.countdown": {
+    "text": "Menü schließt sich in {0} s",
+    "src": "30499c11"
+  },
   "overlays.backstage.calibrate.description": {
     "text": "Startet die Kalibrierung von EyeCtrl. Dieses Menü wird vorher geschlossen.",
     "src": "0b030d17"

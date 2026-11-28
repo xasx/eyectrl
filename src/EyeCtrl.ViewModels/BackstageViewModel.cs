@@ -119,6 +119,15 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
     public event Action<string, double>? ModalProgress;
 
     /// <summary>
+    /// Any registered target's dwell advanced past zero — a card, a modal choice or the Close disc.
+    /// The Wave D auto-close timer treats this as progress and restarts its 60 s deadline; a zero
+    /// report (the gaze leaving, a clear, a reset) is not progress and never raises it. Raising it
+    /// here, in the one progress router, is what covers every current and future target kind
+    /// without a per-control hook that could drift.
+    /// </summary>
+    public event Action<string, double>? DwellProgress;
+
+    /// <summary>
     /// The one opt-in that matters for safety: Backstage stays dwellable while EyeCtrl is paused,
     /// because it is the owner's escape to Quit/Restart. See the class remarks.
     /// </summary>
@@ -462,13 +471,21 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
         if (string.Equals(targetId, CloseTargetId, StringComparison.Ordinal))
         {
             CloseDwellProgress = progress;
-            return;
+        }
+        else if (IsModalOpen)
+        {
+            ModalProgress?.Invoke(targetId, progress);
+        }
+        else
+        {
+            CardProgress?.Invoke(targetId, progress);
         }
 
-        if (IsModalOpen)
-            ModalProgress?.Invoke(targetId, progress);
-        else
-            CardProgress?.Invoke(targetId, progress);
+        // Wave D: positive progress means a bar has begun to fill. Zero is a leave/reset, not
+        // progress. Raised after the surface's own routing, so a progress handler that re-enters
+        // the view model cannot starve the visible bar update.
+        if (progress > 0)
+            DwellProgress?.Invoke(targetId, progress);
     }
 
     protected override void OnTargetPauseChanged(string targetId, bool paused)

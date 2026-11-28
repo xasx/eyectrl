@@ -80,6 +80,12 @@
                         </UniformGrid>
                         <ContentControl x:Name="PausedBadgeHost" Margin="0,10,0,0"
                                         HorizontalContentAlignment="Left" Visibility="Collapsed"/>
+                        <!-- Wave D: the auto-close notice, an accent pill in the same header group.
+                             It is only visible in the final 10 s before the menu closes itself; a
+                             partial dwell on any control hides it again (the owner is making
+                             progress). It is not a dwell target and adds no gaze target. -->
+                        <ContentControl x:Name="AutoCloseBadgeHost" Margin="0,10,0,0"
+                                        HorizontalContentAlignment="Left" Visibility="Collapsed"/>
                     </StackPanel>
                     <!-- 100x100 DIP host for the shared r50 close disc. Its Canvas does not clip,
                          so the disc's dark halo can reach past the host without being cut. -->

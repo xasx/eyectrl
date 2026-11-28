@@ -84,11 +84,13 @@ public class KeyboardPollDecidesTests
         public PredictionOrchestrator Orchestrator { get; }
         public int KeysSent;
         public string Sent = "";
+        public int LastPickDeleteCount = -1;
 
         public Rig()
         {
             var messenger = new WeakReferenceMessenger();
             messenger.Register<Rig, KeyActivatedMessage>(this, (r, m) => { r.KeysSent++; r.Sent += m.Key; });
+            messenger.Register<Rig, PredictionSelectedMessage>(this, (r, m) => r.LastPickDeleteCount = m.DeleteCount);
             Vm = new KeyboardViewModel(
                 new EyeCtrlSettings { Keyboard = { SmartCapitalizationEnabled = false } }, messenger,
                 sensitiveContext: Sensitive, sensitivePoll: Poll);
@@ -694,5 +696,138 @@ public class KeyboardPollDecidesTests
         rig.Vm.HandleBackspace();
         Check.WithCustomMessage("the re-open guard holds: nothing of the password comes back")
             .That(rig.Vm.CurrentInput).IsEqualTo("");
+    }
+
+    // ---- a hide and re-show never re-seeds a key from another field ------------------------------------
+
+    /// <summary>
+    /// The keyboard reviews' blocker: type a password, hide the keyboard, focus a normal field, show it, type there.
+    /// The hide and show polls change the verdict without any key; the last password key must not be re-seeded into
+    /// the new field's mirror (it was learned as "mzebrafink", fed to the bar as "9ha", and counted in a pick's delete
+    /// count). Both render variants: the window's per-sample refresh sees the change first, or only a key handler does.
+    /// </summary>
+    private static async Task AHideAndReShowNeverCarriesTheLastPasswordKey(bool renderAfterShow)
+    {
+        using var rig = new Rig();
+        var inPasswordField = true;
+        rig.Poll.Read = () => inPasswordField;
+        await rig.ShowAsync();
+
+        // Round 1: the learned word.
+        await rig.TypeAsync("geheim");
+        rig.Vm.IsVisible = false;                                         // hide ...
+        await rig.Vm.BeginSensitiveCheck("hide");                         // ... its poll still sees the password field
+        inPasswordField = false;                                          // the owner focuses a normal field
+        rig.Vm.IsVisible = true;
+        await rig.ShowAsync();                                            // the show poll flips the verdict
+        if (renderAfterShow) rig.Vm.GetSuggestionsWithContext();
+        Check.WithCustomMessage("nothing of the password is re-seeded").That(rig.Vm.CurrentInput).IsEqualTo("");
+
+        await rig.TypeAsync("zebrafink");
+        if (renderAfterShow) rig.Vm.GetSuggestionsWithContext();
+        Check.That(rig.Vm.CurrentInput).IsEqualTo("zebrafink");
+        await rig.SpaceAsync();
+        Check.WithCustomMessage("learned: " + string.Join(",", rig.LearnedWords))
+            .That(rig.LearnedWords).ContainsExactly("zebrafink");
+
+        // Round 2: the pick's delete count.
+        inPasswordField = true;
+        await rig.TypeAsync("pw9");
+        rig.Vm.IsVisible = false;
+        await rig.Vm.BeginSensitiveCheck("hide");
+        inPasswordField = false;
+        rig.Vm.IsVisible = true;
+        await rig.ShowAsync();
+        if (renderAfterShow) rig.Vm.GetSuggestionsWithContext();
+        await rig.TypeAsync("ha");
+        if (renderAfterShow) rig.Vm.GetSuggestionsWithContext();
+        Check.WithCustomMessage("the mirror holds exactly what the normal field received")
+            .That(rig.Vm.CurrentInput).IsEqualTo("ha");
+
+        rig.Vm.HandlePredictionSelected("haus");
+
+        Check.WithCustomMessage("a pick deletes exactly the typed prefix").That(rig.LastPickDeleteCount).IsEqualTo(2);
+    }
+
+    [Fact]
+    public Task AHideAndReShow_NeverCarriesTheLastPasswordKey_WhenTheWindowRendersAfterTheShow() =>
+        AHideAndReShowNeverCarriesTheLastPasswordKey(renderAfterShow: true);
+
+    [Fact]
+    public Task AHideAndReShow_NeverCarriesTheLastPasswordKey_WhenOnlyKeyHandlersSeeTheChange() =>
+        AHideAndReShowNeverCarriesTheLastPasswordKey(renderAfterShow: false);
+
+    [Fact]
+    public async Task AHide_ForgetsTheLastKey_EvenWhenTheShowPollHasNotLandedAndTheGenerationStillMatches()
+    {
+        // MUTANT PIN (do not clear the stale key at a session end): the key's own poll landed "password" and was not
+        // observed yet; the keyboard hides and re-shows (no show poll has landed), and the first render then sees
+        // the change with the key's own generation still the latest. Only forgetting the key at the hide protects.
+        using var rig = new Rig();
+        var inPasswordField = false;
+        rig.Poll.Read = () => inPasswordField;
+        await rig.ShowAsync();
+        rig.Vm.GetSuggestionsWithContext();                               // observed: not sensitive
+
+        inPasswordField = true;
+        await rig.TypeAsync("p");                                         // lands Sensitive, unobserved
+        rig.Vm.IsVisible = false;
+        rig.Vm.IsVisible = true;                                          // no show poll started or landed
+
+        rig.Vm.GetSuggestionsWithContext();                               // the change is seen now
+
+        Check.That(rig.Vm.IsSuggestionsLocked).IsTrue();
+        Check.WithCustomMessage("the key typed before the hide must not re-seed the mirror")
+            .That(rig.Vm.CurrentInput).IsEqualTo("");
+    }
+
+    [Fact]
+    public async Task AShowPollStarted_ForgetsTheLastKey_BeforeItsOwnAnswerLands()
+    {
+        // MUTANT PIN (do not clear the stale key in BeginSensitiveCheck): the key's own poll landed "password"; a
+        // show/hide poll starts (still running, so the key's generation is still the latest applied); the first
+        // render sees the change. That key must not be re-seeded: the poll belongs to a later moment.
+        using var rig = new Rig();
+        var inPasswordField = false;
+        rig.Poll.Read = () => inPasswordField;
+        await rig.ShowAsync();
+        rig.Vm.GetSuggestionsWithContext();                               // observed: not sensitive
+
+        inPasswordField = true;
+        await rig.TypeAsync("p");                                         // lands Sensitive, unobserved
+
+        using var release = new ManualResetEventSlim(false);
+        using var started = new ManualResetEventSlim(false);
+        rig.Poll.Read = () => { started.Set(); release.Wait(HangGuard); return true; };
+        try
+        {
+            _ = rig.Vm.BeginSensitiveCheck("show");
+            Check.That(started.Wait(HangGuard, TestContext.Current.CancellationToken)).IsTrue();
+
+            rig.Vm.GetSuggestionsWithContext();
+
+            Check.WithCustomMessage("the key typed before the show poll must not re-seed the mirror")
+                .That(rig.Vm.CurrentInput).IsEqualTo("");
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
+    public void TheReseedDecision_NeedsThePollHalf_ALastTextKey_AndThatKeysOwnPollGeneration()
+    {
+        // MUTANT PIN (drop the generation check): a verdict change decided by a show/hide/commit poll, or by an
+        // older key's poll, describes some other moment.
+        Check.That(KeyboardViewModel.ShouldReseed(pollCaused: true, "h", verdictGeneration: 5, keyPollGeneration: 5)).IsTrue();
+        Check.WithCustomMessage("a later non-key poll decided it")
+            .That(KeyboardViewModel.ShouldReseed(true, "h", verdictGeneration: 6, keyPollGeneration: 5)).IsFalse();
+        Check.WithCustomMessage("an older poll decided it")
+            .That(KeyboardViewModel.ShouldReseed(true, "h", verdictGeneration: 4, keyPollGeneration: 5)).IsFalse();
+        Check.WithCustomMessage("the detector moved, not the poll")
+            .That(KeyboardViewModel.ShouldReseed(false, "h", 5, 5)).IsFalse();
+        Check.WithCustomMessage("no last text key").That(KeyboardViewModel.ShouldReseed(true, null, 5, 5)).IsFalse();
+        Check.That(KeyboardViewModel.ShouldReseed(true, "", 5, 5)).IsFalse();
     }
 }

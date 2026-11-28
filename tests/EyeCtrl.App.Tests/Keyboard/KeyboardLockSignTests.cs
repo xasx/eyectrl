@@ -47,7 +47,17 @@ public class KeyboardLockSignTests
     private sealed class FakePoll : IFocusedPasswordPoll
     {
         public Func<bool?> Read = () => false;
-        public bool? ReadIsPassword() => Read();
+
+        // A real UIA read takes tens of milliseconds. A fake that answered instantly would hide the race the tests
+        // below must not have: a key typed while the previous key's read is still running polls as busy, and busy
+        // is unknown, which locks the bar.
+        public int DelayMs = 50;
+
+        public bool? ReadIsPassword()
+        {
+            System.Threading.Thread.Sleep(DelayMs);
+            return Read();
+        }
     }
 
     private sealed class InMemoryDictProvider : IDictionaryProvider
@@ -95,6 +105,21 @@ public class KeyboardLockSignTests
             p.Content.Arrange(new Rect(p.Content.DesiredSize));
             p.Content.UpdateLayout();
             return p;
+        }
+
+        /// <summary>
+        /// Types the keys the way the owner does: one dwell apart, so each key's poll has landed (its outcome is
+        /// applied) before the next key. Never type back to back with a live poll: the second key's poll would be
+        /// busy and fail the bar closed.
+        /// </summary>
+        public void Type(params string[] keys)
+        {
+            foreach (var key in keys)
+            {
+                Vm.ActivateKey(key, null);
+                Vm.LastSensitivePoll.GetAwaiter().GetResult();
+                Window.UpdatePredictions();
+            }
         }
 
         /// <summary>The keyboard shows: the poll's outcome is applied before this returns.</summary>
@@ -167,7 +192,7 @@ public class KeyboardLockSignTests
         {
             p.Poll.Read = () => false;
             p.PollAt();
-            foreach (var ch in new[] { "h", "e", "l" }) { p.Vm.ActivateKey(ch, null); p.Window.UpdatePredictions(); }
+            p.Type("h", "e", "l");
 
             Check.That(p.LockCells()).IsEmpty();
             Check.That(p.Rendered()).Contains("hello");
@@ -213,7 +238,7 @@ public class KeyboardLockSignTests
         {
             p.Poll.Read = () => false;
             p.PollAt();
-            foreach (var ch in new[] { "h", "e", "l" }) { p.Vm.ActivateKey(ch, null); p.Window.UpdatePredictions(); }
+            p.Type("h", "e", "l");
             Check.That(p.Rendered()).Contains("hello");
 
             p.Poll.Read = () => true;
@@ -245,17 +270,10 @@ public class KeyboardLockSignTests
         {
             p.Poll.Read = () => false;
             p.PollAt();
-            foreach (var ch in new[] { "h", "e", "l" }) { p.Vm.ActivateKey(ch, null); p.Window.UpdatePredictions(); }
+            p.Type("h", "e", "l");
             p.Content.UpdateLayout();
 
             var cell0 = (FrameworkElement)p.Window.PredictionBar.Children[0];
-            // A pass that bails on an unarranged cell is retried by the window on the next gaze sample; do the same.
-            for (var attempt = 0; attempt < 5 && DwellTargetCount(p.Window) == 0; attempt++)
-            {
-                p.Content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                p.Content.Arrange(new Rect(p.Content.DesiredSize));
-                p.Content.UpdateLayout();
-            }
             Check.WithCustomMessage($"control: the pass must register a target per word (rendered={p.Rendered().Count}, "
                     + $"cells={p.Window.PredictionBar.Children.Count}, cell0={cell0.ActualWidth}x{cell0.ActualHeight}, "
                     + $"source={PresentationSource.FromVisual(cell0) is not null})")

@@ -245,6 +245,10 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     // poll-driven verdict change put the key the poll was started for back into the fresh mirror.
     private bool _lastHandlerWasTextKey;
     private string _lastTextKeyOutput = "";
+
+    // D3: the generation the latest TEXT key's own poll was given. A verdict change re-seeds that key only when
+    // the poll that changed it is THIS one, never a show/hide/commit poll.
+    private int _lastKeyPollGeneration;
     private bool _wasDetector;
 
     private const int RecentTextLimit = 100;
@@ -497,13 +501,22 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
             // The detector half did not move, so the POLL did: it describes the field the last text key went
             // into. That key belongs to the new field - the session before it does not.
             var pollCaused = detector == _wasDetector;
-            EndEditingSession();
-            if (pollCaused && !string.IsNullOrEmpty(lastKey))
-                ReseedFromLastTextKey(lastKey);
+            EndEditingSession();   // also forgets the last text key, so a later change can never re-seed it
+            if (ShouldReseed(pollCaused, lastKey, _pollVerdict.Generation, _lastKeyPollGeneration))
+                ReseedFromLastTextKey(lastKey!);
         }
         _wasSensitive = sensitive;
         _wasDetector = detector;
     }
+
+    /// <summary>
+    /// D3: whether the key typed last goes back into the fresh mirror after a verdict change. All of: the POLL half
+    /// moved (not the detector), a text key was the last handler, and the verdict that changed it is the one
+    /// <b>that key's own poll</b> decided (equal generations) - a show/hide/commit poll, or an older key's, describes
+    /// some other moment and must never put a character from another field into this mirror.
+    /// </summary>
+    internal static bool ShouldReseed(bool pollCaused, string? lastKey, int verdictGeneration, int keyPollGeneration) =>
+        pollCaused && !string.IsNullOrEmpty(lastKey) && verdictGeneration == keyPollGeneration;
 
     /// <summary>
     /// D3: after a poll-driven change of verdict the session was cut, but the key the poll was started for was
@@ -554,6 +567,10 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// </summary>
     public Task BeginSensitiveCheck(string at)
     {
+        // D3: a show/hide poll describes another moment than the last text key. Forget that key, so a verdict
+        // change this poll causes can never re-seed it into a new field's mirror.
+        _lastHandlerWasTextKey = false;
+        _lastTextKeyOutput = "";
         FocusEventCounts counts = _sensitiveContext is IFocusEventDiagnostics diagnostics
             ? diagnostics.GetFocusEventCounts()
             : FocusEventCounts.Unknown;
@@ -720,6 +737,11 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
         _e1LayoutToken++;
         _e1Restarts = 0;
         _e1Samples = 0;
+
+        // D3: a hide ends the interaction; the key typed before it is stale (and a verdict change by the
+        // show poll must never re-seed it into the next field's mirror).
+        _lastHandlerWasTextKey = false;   // D3: a hide ends the interaction; the key typed before it is stale
+        _lastTextKeyOutput = "";
 
         // The focus may have moved while the keyboard was away, and the singleton VM outlives the
         // hidden window: a mirror kept across the hide would let the next pick delete the wrong
@@ -1661,6 +1683,7 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
             // is tainted for good.
             var blockedAtTheKey = LearningBlocked();
             _lastKeyPoll = PollSensitiveAt(continuesWord && !_wordOpen ? "word" : "key");
+            _lastKeyPollGeneration = _sensitiveCheck.LastGeneration;
             if (continuesWord && !_wordOpen)
                 _wordTainted = blockedAtTheKey;
             else if (blockedAtTheKey)
@@ -1867,6 +1890,8 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
         _wordOpen = false;
         _wordText = "";
         _wordTainted = false;
+        _lastHandlerWasTextKey = false;   // D3: the key typed before a session end belongs to the old session
+        _lastTextKeyOutput = "";
         E1.ClearWordTracking();   // F16: the open word is abandoned, never finished
         E1.ClearTaint();   // E1 only: the mirror no longer holds anything a password could have left
     }

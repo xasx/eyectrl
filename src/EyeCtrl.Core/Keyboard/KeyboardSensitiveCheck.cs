@@ -60,6 +60,13 @@ public sealed class KeyboardSensitiveCheck
     private int _generation;
 
     /// <summary>
+    /// The generation the most recent <see cref="Begin"/> claimed (0 before any, or when no poll is wired). Read it
+    /// right after <see cref="Begin"/> on the same thread: every caller is the UI thread, so nothing can claim in
+    /// between. The keyboard uses it to tell the poll a TEXT KEY started from the show/hide/commit polls.
+    /// </summary>
+    public int LastGeneration => Volatile.Read(ref _generation);
+
+    /// <summary>
     /// Test seam (<c>InternalsVisibleTo</c> → EyeCtrl.Core.Tests): wraps the read-owned, owner-checked
     /// release. Production runs it at once; a test can hold it to make a late release land after a
     /// later check has claimed the slot.

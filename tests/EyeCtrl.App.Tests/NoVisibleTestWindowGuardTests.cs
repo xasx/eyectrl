@@ -192,7 +192,7 @@ public class NoVisibleTestWindowGuardTests
             "Keyboard/KeyboardBoxTargetingProbeTests.cs", "Keyboard/KeyboardCategoryGridExclusionTests.cs", "Keyboard/KeyboardE1BarAndGeometryTests.cs",
             "Keyboard/KeyboardE1PrivacyTests.cs", "Keyboard/KeyboardEmojiDwellFeedbackTests.cs", "Keyboard/KeyboardFiredStepTests.cs", "Keyboard/KeyboardFitCapTests.cs",
             "Keyboard/KeyboardGateProbeTests.cs",
-            "Keyboard/KeyboardNeverMovesTests.cs", "Keyboard/KeyboardNextWordSlotTests.cs", "Keyboard/KeyboardPasswordBarTests.cs",
+            "Keyboard/KeyboardNeverMovesTests.cs", "Keyboard/KeyboardLockSignTests.cs", "Keyboard/KeyboardNextWordSlotTests.cs", "Keyboard/KeyboardPasswordBarTests.cs",
             "Keyboard/KeyboardPredictionBarLayoutTests.cs",
             "Keyboard/KeyboardPredictionBarStabilityTests.cs",
             "Keyboard/KeyboardPredictionClickTests.cs", "Keyboard/KeyboardPredictionExclusionTests.cs", "Keyboard/KeyboardPredictionLoadingHintTests.cs",

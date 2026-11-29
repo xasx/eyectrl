@@ -120,4 +120,71 @@ public class ToolbarSummonSettingsTests
         }
         finally { File.Delete(path); }
     }
+
+    // ── Clamp on load (D5 fixup-01; install support's #406 finding applied to D5) ──
+    //
+    // The three properties have throwing setter guards; without a raw-JSON clamp an out-of-range
+    // file value would throw during deserialisation and cost the property (or the file). Each
+    // theory row loads a file holding ONE out-of-range value next to other tuned values and
+    // expects the nearest legal value AND every tuned sibling kept. Mutation per property: drop its
+    // entry from SettingsService.ToolbarSummonKeys → the matching theory REDs.
+
+    private static (EyeCtrlSettings Loaded, string Path) LoadFile(string dwellJson)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_summon_clamp_{Guid.NewGuid()}.json");
+        File.WriteAllText(path, "{ \"dwell\": { " + dwellJson + " }, \"toolbar\": { \"size\": 90 } }");
+        return (new SettingsService(path).Load(), path);
+    }
+
+    [Theory]
+    [InlineData("toolbarAutoHideMs", 100, 2000)]
+    [InlineData("toolbarAutoHideMs", 999999, 30000)]
+    [InlineData("toolbarSummonDwellMs", 50, 200)]
+    [InlineData("toolbarSummonDwellMs", 9000, 1500)]
+    [InlineData("toolbarSummonDepthPx", 5, 20)]
+    [InlineData("toolbarSummonDepthPx", 5000, 200)]
+    public void AnOutOfRangeValue_LoadsClamped_AndEveryTunedValueIsKept(string key, int fileValue, int expected)
+    {
+        var (loaded, path) = LoadFile($"\"{key}\": {fileValue}, \"toolbarButtonDwellMs\": 650, \"resumeDwellMs\": 1200");
+        try
+        {
+            var actual = key switch
+            {
+                "toolbarAutoHideMs" => loaded.Dwell.ToolbarAutoHideMs,
+                "toolbarSummonDwellMs" => loaded.Dwell.ToolbarSummonDwellMs,
+                _ => loaded.Dwell.ToolbarSummonDepthPx,
+            };
+            Check.That(actual).IsEqualTo(expected);
+            Check.That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+            Check.That(loaded.Dwell.ResumeDwellMs).IsEqualTo(1200);
+            Check.That(loaded.Toolbar.Size).IsEqualTo(90.0);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void AFractionalValue_RoundsToTheNearestLegalInteger_AndSiblingsSurvive()
+    {
+        var (loaded, path) = LoadFile("\"toolbarSummonDepthPx\": 49.6, \"toolbarSummonDwellMs\": 450.4, \"toolbarButtonDwellMs\": 650");
+        try
+        {
+            Check.That(loaded.Dwell.ToolbarSummonDepthPx).IsEqualTo(50);
+            Check.That(loaded.Dwell.ToolbarSummonDwellMs).IsEqualTo(450);
+            Check.That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ALegalValue_IsLeftExactlyAsWritten()
+    {
+        var (loaded, path) = LoadFile("\"toolbarAutoHideMs\": 8000, \"toolbarSummonDwellMs\": 700, \"toolbarSummonDepthPx\": 30");
+        try
+        {
+            Check.That(loaded.Dwell.ToolbarAutoHideMs).IsEqualTo(8000);
+            Check.That(loaded.Dwell.ToolbarSummonDwellMs).IsEqualTo(700);
+            Check.That(loaded.Dwell.ToolbarSummonDepthPx).IsEqualTo(30);
+        }
+        finally { File.Delete(path); }
+    }
 }

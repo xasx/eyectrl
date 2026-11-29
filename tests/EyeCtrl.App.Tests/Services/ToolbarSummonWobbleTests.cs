@@ -13,8 +13,12 @@ using NFluent;
 ///
 /// <para>
 /// Screen 1920x1080, docked Top, summon depth 50 px, dwell 400 ms (today's literals). Samples are
-/// fed straight to the real controller; a fake records the seam calls. The headless replay over the
-/// owner's logged runs lives in <see cref="ToolbarSummonReplayTests"/>.
+/// fed straight to the real controller; a fake records the seam calls. The synthetic replay (iid and
+/// AR(1) noise) lives in <see cref="ToolbarSummonReplayTests"/>.
+/// <para>
+/// Zones for a LIVE run, along the docked axis: past the inner line (20 px past the edge) it
+/// ADVANCES; from the inner line to 30 px on screen it FREEZES; 30 px or more on screen it ENDS.
+/// </para>
 /// </para>
 /// </summary>
 public class ToolbarSummonWobbleTests
@@ -137,21 +141,27 @@ public class ToolbarSummonWobbleTests
         Check.That(vis.ShowCalls).IsEqualTo(0);
     }
 
-    [Fact]
-    public void TheClearMargin_EndsTheRun_AndJustInsideItOnlyFreezesIt()
+    [Theory]
+    [InlineData("Top")]
+    [InlineData("Bottom")]
+    [InlineData("Left")]
+    [InlineData("Right")]
+    public void TheClearMargin_IsThirtyPx_OnEveryEdge_JustInsideItOnlyFreezes(string edge)
     {
-        // Mutation: ClearReturnMarginPx 30 → 10 reddens the "just inside" half; → 60 the "at the
-        // margin" half.
-        var keep = Hidden(out var keepVis);
-        var n = Run(keep, "Top", 0, Hold(100, 3));            // 100 ms of progress
-        n = Run(keep, "Top", n, -29);   // 29 px inside: frozen, not ended (a literal, so a mutated constant cannot move it)
-        Run(keep, "Top", n, Hold(100, 8));                    // 1 uncredited, then 7 credited: 100 + 350 ms
+        // Review F9: pinned on EVERY edge (the right-edge mutant 30 → 300 px was green when only a
+        // 400 px return was fed). Values are literals, so a mutated constant cannot move them.
+        // Mutation: ClearReturnMarginPx 30 → 10 reddens the "just inside" half; → 60 / 300 the
+        // "at the margin" half.
+        var keep = Hidden(out var keepVis, edge);
+        var n = Run(keep, edge, 0, Hold(100, 3));             // 100 ms of progress
+        n = Run(keep, edge, n, -29);                          // 29 px inside: frozen, not ended
+        Run(keep, edge, n, Hold(100, 8));                     // 1 uncredited, then 7 credited: 100 + 350 ms
         Check.That(keepVis.ShowCalls).IsEqualTo(1);
 
-        var end = Hidden(out var endVis);
-        n = Run(end, "Top", 0, Hold(100, 3));
-        n = Run(end, "Top", n, -30);   // 30 px inside: clearly back, ended
-        Run(end, "Top", n, Hold(100, 7));                     // a fresh run: 6 intervals = 300 ms
+        var end = Hidden(out var endVis, edge);
+        n = Run(end, edge, 0, Hold(100, 3));
+        n = Run(end, edge, n, -30);                           // 30 px inside: clearly back, ended
+        Run(end, edge, n, Hold(100, 7));                      // a fresh run: 6 intervals = 300 ms
         Check.That(endVis.ShowCalls).IsEqualTo(0);
     }
 
@@ -181,17 +191,21 @@ public class ToolbarSummonWobbleTests
     {
         var sut = Hidden(out var vis, edge);
 
-        // out, short of the threshold (off-screen), 10 px inside (frozen), out again, long enough.
-        Run(sut, edge, 0, 100, 100, 20, -10, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100);
+        // out, short of the threshold but past the inner line (still advancing), 10 px inside
+        // (frozen), out again, long enough.
+        Run(sut, edge, 0, 100, 100, 25, -10, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100);
 
         Check.That(vis.ShowCalls).IsEqualTo(1);
     }
 
     [Fact]
-    public void AShallowHold_NeverStartsARun_SoNothingSummons()
+    public void AShallowHold_WithoutNoise_NeverStartsARun_SoNothingSummons()
     {
-        // The wobble rule must not loosen the START: a hold short of the threshold stays a
-        // shallow hold, exactly as today (depth is what the new setting changes).
+        // WITHOUT noise a hold short of the threshold never starts a run, exactly as today. Real
+        // tracker input is NOT noiseless: one sample past -50 starts a run, so at the default depth a
+        // shallow hover can now summon (review F2; the measured rates are in the replay and in the
+        // comment at ToolbarAutoHideController.AdvanceInsetCapPx: hover -25 held 3 s summons 80.5 %,
+        // -10 only 3.5 %, today's rule 0). The noisy pins below hold that behaviour.
         var sut = Hidden(out var vis);
         var cue = vis.CueCalls;
 
@@ -200,6 +214,45 @@ public class ToolbarSummonWobbleTests
 
         Check.That(vis.ShowCalls).IsEqualTo(0);
         Check.That(cue).IsEmpty();
+    }
+
+    [Fact]
+    public void ANoisyShallowHover_ThatTouchesTheThresholdOnce_NowSummons()
+    {
+        // The honest counterpart of the pin above: one sample past -50 (the noise touching the
+        // threshold) starts a run, and the later samples in the strip past the inner line (-20)
+        // advance it. Today's rule summoned none of this. Mutation: restore the old reset rule → RED.
+        var sut = Hidden(out var vis);
+
+        Run(sut, "Top", 0, Hold(40, 2));              // y=-40, short of the threshold: no run
+        Check.That(vis.CueCalls).IsEmpty();
+        var n = Run(sut, "Top", 2 * Step, 55);        // one touch of -55 starts the run
+        Run(sut, "Top", n, Hold(40, 12));             // 12 more samples at y=-40: 600 ms, past the inner line
+
+        Check.That(vis.ShowCalls).IsEqualTo(1);
+    }
+
+    [Fact]
+    public void ANoisyHoverThatNeverTouchesTheThreshold_StillNeverSummons()
+    {
+        var sut = Hidden(out var vis);
+
+        Run(sut, "Top", 0, Enumerable.Range(0, 60).Select(i => i % 2 == 0 ? 35.0 : 49.0).ToArray());   // -35 / -49, never past -50
+
+        Check.That(vis.ShowCalls).IsEqualTo(0);
+    }
+
+    [Fact]
+    public void AHoverInTheStripBetweenTheInnerLineAndTheEdge_CompletesNothing()
+    {
+        // After one touch of the threshold the gaze sits 10 px past the edge: inside the freeze zone
+        // (not past the inner line), so nothing advances and the run dies at the freeze cap.
+        var sut = Hidden(out var vis);
+
+        var n = Run(sut, "Top", 0, 55);
+        Run(sut, "Top", n, Hold(10, 40));
+
+        Check.That(vis.ShowCalls).IsEqualTo(0);
     }
 
     [Fact]
@@ -230,6 +283,134 @@ public class ToolbarSummonWobbleTests
         Run(sut, "Top", 0, 100, 100, 30, 100, 100, 100, 100, 100, 100, 100, 100);
 
         Check.That(vis.ShowCalls).IsEqualTo(1);
+    }
+
+    // ── the inner advance line (D5 fixup-01) ──
+
+    [Theory]
+    [InlineData("Top")]
+    [InlineData("Bottom")]
+    [InlineData("Left")]
+    [InlineData("Right")]
+    public void OnlyASamplePastTheInnerLine_AdvancesARun_OnEveryEdge(string edge)
+    {
+        // The inner line is 20 px past the edge. A sample exactly ON it freezes (never summons,
+        // the run dies at the freeze cap); one px beyond advances. Literal values, so a mutated
+        // constant cannot move them. Mutation: line 20 → 10 reddens the first half, → 30 the second.
+        var onTheLine = Hidden(out var lineVis, edge);
+        var n = Run(onTheLine, edge, 0, Hold(100, 3));
+        Run(onTheLine, edge, n, Hold(20, 30));
+        Check.WithCustomMessage($"{edge}: samples ON the inner line advanced the run").That(lineVis.ShowCalls).IsEqualTo(0);
+
+        var beyond = Hidden(out var beyondVis, edge);
+        n = Run(beyond, edge, 0, Hold(100, 3));
+        Run(beyond, edge, n, Hold(21, 30));
+        Check.WithCustomMessage($"{edge}: samples past the inner line did not advance the run").That(beyondVis.ShowCalls).IsEqualTo(1);
+    }
+
+    [Fact]
+    public void TheInnerLine_FollowsTheDepth_WhenTheDepthIsBelowTwenty()
+    {
+        // The inner line is min(20, depth): it can never lie beyond the depth that starts a run. The
+        // setting's floor is 20 px today, but the controller accepts any depth. Depth 10: samples
+        // at y=-15 are past the depth AND past the (10 px) inner line, so they advance. Mutation:
+        // inner line fixed at 20 → y=-15 only freezes → never summons → RED.
+        var sut = Hidden(out var vis, depth: 10);
+
+        Run(sut, "Top", 0, Hold(15, 14));
+
+        Check.That(vis.ShowCalls).IsEqualTo(1);
+    }
+
+    // ── the stale run (review F1a) ──
+
+    [Fact]
+    public void AStaleRun_KeptAliveByLoneAdvancingSamples_CannotBeCompletedByAShortLook()
+    {
+        // Review F1a: ONE lone advancing sample between frozen ones used to restart the freeze
+        // clock, so a stream alternating "past the inner line" / "the first 30 px" kept a run alive
+        // for 20 s and a short look then completed it. A lone sample credits nothing (its
+        // neighbours are frozen), so it must not restart the clock; the run dies at the cap and the
+        // short look starts from zero. ONE assertion, on the summon itself.
+        // Mutation: restart the freeze clock on ANY advancing sample → RED.
+        var sut = Hidden(out var vis);
+
+        var n = Run(sut, "Top", 0, Hold(100, 7));                                            // 300 ms of progress
+        n = Run(sut, "Top", n, Enumerable.Range(0, 400).Select(i => i % 2 == 0 ? -15.0 : 25.0).ToArray());   // 20 s alternating
+        Run(sut, "Top", n, Hold(25, 4));                                                     // a 150 ms look past the line
+
+        Check.That(vis.ShowCalls).IsEqualTo(0);
+    }
+
+    [Fact]
+    public void AStaleRun_TakesTheCueDownWhenItEnds()
+    {
+        var sut = Hidden(out var vis);
+
+        var n = Run(sut, "Top", 0, Hold(100, 7));
+        Run(sut, "Top", n, Enumerable.Range(0, 40).Select(i => i % 2 == 0 ? -15.0 : 25.0).ToArray());
+
+        Check.That(vis.CueHides).IsGreaterOrEqualThan(1);
+    }
+
+    // ── the cue heartbeat (review F5) ──
+
+    [Fact]
+    public void ALiveRunThatGainsNothingForAWhile_StillRefreshesItsCue_SoTheWatchdogDoesNotHideIt()
+    {
+        // The cue window hides itself 600 ms after its last update. A run can legitimately go
+        // several hundred ms without a step change (frozen stretches, a long dwell with small
+        // steps), so the controller re-sends the cue at least every 200 ms while the run lives.
+        // Cycle: 2 advancing samples (one credited interval), 4 frozen: a stall of ~250 ms, under
+        // the freeze cap. Dwell 1500 ms makes a step 60 ms of progress, i.e. a step change only every
+        // ~1.2 cycles. Mutation: drop the refresh → gaps of 400+ ms between cue calls → RED.
+        var sut = Hidden(out var vis);
+        sut.UpdateTimings(5000, 1500, 50);
+
+        var t = 0L;
+        foreach (var v in Hold(100, 4))                       // 150 ms of progress: the cue is up
+        {
+            vis.Now = t;
+            sut.Feed(Past("Top", v), t);
+            t += Step;
+        }
+        for (var cycle = 0; cycle < 8; cycle++)
+        foreach (var v in new double[] { 25, 25, -15, -15, -15, -15 })
+        {
+            vis.Now = t;
+            sut.Feed(Past("Top", v), t);
+            t += Step;
+        }
+
+        Check.WithCustomMessage("the run died; the test needs a live run").That(vis.CueHides).IsEqualTo(0);
+        Check.That(vis.CueTimes.Count > 3).IsTrue();
+        var maxGap = vis.CueTimes.Zip(vis.CueTimes.Skip(1), (a, b) => b - a).Max();
+        Check.WithCustomMessage($"the cue went {maxGap / 1000} ms without an update; the window's watchdog is 600 ms")
+            .That(maxGap <= 300_000).IsTrue();
+    }
+
+    // ── the margin-band log line (review F3) ──
+
+    [Fact]
+    public void TheMarginBandLine_IsNotLoggedInsideALiveRun_ButStillLoggedForAShallowHover()
+    {
+        // A live run's gaze sits in the band all the time now, and its summon is a success: the
+        // "short of the summon threshold" line (the ticket's shallow-hold metric) must not count it.
+        // Mutation: drop the live-run gate on the entry line → RED on the first half.
+        var sut = Hidden(out var vis);
+        var log = new List<string>();
+        sut.AttachDiagnostics(log.Add);
+
+        var n = Run(sut, "Top", 0, 100, 100);                  // a run starts
+        Run(sut, "Top", n, Hold(40, 12));                      // 600 ms in the band: the run summons
+        Check.That(vis.ShowCalls).IsEqualTo(1);
+        Check.That(log.Count(l => l.Contains("inside the summon margin band"))).IsEqualTo(0);
+
+        var shallow = Hidden(out _);
+        var shallowLog = new List<string>();
+        shallow.AttachDiagnostics(shallowLog.Add);
+        Run(shallow, "Top", 0, Hold(40, 12));                  // a hold in the band, no run
+        Check.That(shallowLog.Count(l => l.Contains("inside the summon margin band"))).IsEqualTo(1);
     }
 
     // ── (c) the three timings ──
@@ -440,6 +621,8 @@ public class ToolbarSummonWobbleTests
         public int HideCalls;
         public int CueHides;
         public List<double> CueCalls { get; } = new();
+        public List<long> CueTimes { get; } = new();
+        public long Now;
 
         public void ShowToolbar() => ShowCalls++;
         public void HideToolbar(bool paused) => HideCalls++;
@@ -447,7 +630,7 @@ public class ToolbarSummonWobbleTests
         public void PositionIndicator(string edge) { }
         public void SetPauseIndicator(bool visible) { }
         public void SetActive(bool active) { }
-        public void SetSummonCue(double progress) => CueCalls.Add(progress);
+        public void SetSummonCue(double progress) { CueCalls.Add(progress); CueTimes.Add(Now); }
         public void HideSummonCue() => CueHides++;
     }
 }

@@ -112,11 +112,14 @@ public sealed class ToolbarAutoHideController
     // logged run lines — so a one-sample flick past the edge does not flash a window.
     private const long CueShowAfterUs = 100_000;
 
-    // The live summon run's progress (D5 / ticket b): the time spent off-screen, gaze thread only.
-    // _summonRunUs stays the run's START (the log lines measure from it); these three carry the
-    // freeze rule. FreezeCapUs mirrors SummonGapCapUs: a run frozen on screen for longer than the
-    // longest honest gap is not a dip any more — the owner is reading the top row — and ends, so a
-    // stale run can never be completed minutes later by a glance past the edge.
+    // The live summon run's progress (D5 / ticket b): the time spent advancing, gaze thread only.
+    // _summonRunUs stays the run's START (the log lines measure from it); these carry the freeze
+    // rule. FreezeCapUs mirrors SummonGapCapUs: a run that goes longer than the longest honest gap
+    // WITHOUT crediting a single interval is not a dip any more — the owner is reading the top
+    // row — and ends. The freeze clock restarts only when an interval is CREDITED (two consecutive
+    // advancing samples); a lone advancing sample between frozen ones does not restart it
+    // (review F1a: it used to, so a stream alternating "just off-screen" / "the first 30 px"
+    // kept a run alive for 20 s and a short look then completed it).
     private const long FreezeCapUs = 400_000;
     private long _summonProgressUs;
     private long _summonLastUs;
@@ -124,6 +127,56 @@ public sealed class ToolbarAutoHideController
     private bool _summonPrevOffScreen;
     private const int CueSteps = 25;
     private int _cueStep = -1;
+    private long _cueLastEmitUs;
+
+    // The cue is re-sent at least this often while a run is alive, whether or not its step moved:
+    // the cue window's own watchdog (600 ms) takes the strip down when updates stop, and a run
+    // can legitimately go several hundred ms without gaining a step (frozen, or a long dwell
+    // with small steps). Review F5.
+    private const long CueRefreshUs = 200_000;
+
+    /// <summary>
+    /// How far past the screen edge (px) a sample must be to ADVANCE a live summon run; samples
+    /// between the edge and this line FREEZE it like the first pixels on screen do. The inner line
+    /// is <c>min(AdvanceInsetCapPx, summon depth)</c>, so it can never lie beyond the depth that
+    /// starts a run (the depth setting's floor is 20 px, so today it is always 20).
+    /// <para>
+    /// WHY 20 (D5 fixup-01, review F1b; the coordinator's ruling "go -20" after the table below).
+    /// The tracker's noise at the screen edge is CORRELATED (AR(1)), which makes runs of
+    /// consecutive samples in the 0..-10 px strip common; a plain "any off-screen sample
+    /// advances" rule let a glance past the edge followed by READING the top row (tabs, title
+    /// bars) complete a summon. Real controller, 2000 attempts per cell, 33 Hz, sigma 15 px,
+    /// 3 s of reading after the glance, rho 0.7 (rho 0.5 in brackets). Columns: any off-screen
+    /// sample advances / inner line -10 / inner line -20 (shipped).
+    /// <code>
+    /// false summon after a glance        y&lt;0           y&lt;-10         y&lt;-20
+    ///   150 ms glance, read at +5       28.8 [19.4]    4.3 [0.6]     0.0 [0.0]
+    ///   150 ms glance, read at +10       9.7 [ 4.0]    0.3 [0.1]     0.0 [0.0]
+    ///   330 ms glance, read at +5       54.2 [48.0]   18.0 [10.7]    2.4 [0.3]
+    ///   330 ms glance, read at +10      29.6 [20.1]    6.4 [ 1.9]    0.3 [0.0]
+    ///   330 ms glance, read at +20       4.9 [ 1.1]    0.2 [0.0]     0.0 [0.0]
+    /// reach, gaze resting at y          y&lt;0           y&lt;-10         y&lt;-20
+    ///   -45                             97.4 [99.4]   97.4 [99.4]   96.9 [99.2]
+    ///   -55                             99.8 [100 ]   99.8 [100 ]   99.8 [100 ]
+    ///   -70                             100  [100 ]   100  [100 ]   100  [100 ]
+    /// </code>
+    /// A wall-clock cap on the run (dwell + 600 ms) was measured as variant (ii) and barely helped
+    /// (330 ms glance at +5: 51.9 %), so it was not shipped.
+    /// </para>
+    /// <para>
+    /// THE COST, stated honestly: the inner line also trims the shallow-hover path (a hover that
+    /// touches -50 once and then sits in -50..0 used to keep advancing). Hover held for 3 s at
+    /// rho 0.7, any off-screen sample advances / inner line -20: at -30 98.0 / 96.2 %, at -25
+    /// 89.3 / 80.5 %, at -20 67.8 / 48.3 %, at -15 43.1 / 18.6 %, at -10 18.8 / 3.5 %, at -5
+    /// 7.2 / 0.3 %. So at the default depth a shallow look at -25 held for 3 s STILL summons four
+    /// times in five, and one at -10 almost never does. Today's rule summoned none of these.
+    /// </para>
+    /// </summary>
+    internal const double AdvanceInsetCapPx = 20;
+
+    /// <summary>Replay-only override of the inner line (the variant table compares 0 / 10 / 20).
+    /// Production never sets it.</summary>
+    internal double? AdvanceInsetOverridePx { get; init; }
 
     /// <summary>The summon run is over (fired, given up, or reset from outside): clear its start
     /// and take the cue down. The ONLY place _summonRunUs is cleared, so the cue can never outlive
@@ -496,7 +549,10 @@ public sealed class ToolbarAutoHideController
                     if (inBand)
                     {
                         _marginBandSinceUs ??= timestampUs;
-                        if (!_marginBandLogged && timestampUs - _marginBandSinceUs.Value >= 100_000)
+                        // Not inside a LIVE run (review F3): a run's gaze sits in the band all the
+                        // time now, and its summon is a success, not a "short of the threshold".
+                        if (!_marginBandLogged && timestampUs - _marginBandSinceUs.Value >= 100_000
+                            && Volatile.Read(ref _summonRunUs) == Unseeded)
                         {
                             _marginBandLogged = true;
                             Diag(string.Create(
@@ -518,27 +574,29 @@ public sealed class ToolbarAutoHideController
                 // 93 logged resets were a sample still off-screen or within 13 px of the edge,
                 // tracker noise, and each one threw away up to 420 ms of a summon the owner was
                 // making. Three zones along the docked axis, for a LIVE run:
-                //   - off-screen (past the screen edge, short of the threshold included): the gaze
-                //     is still looking out; the run ADVANCES;
-                //   - the first ClearReturnMarginPx on screen: the run FREEZES — it keeps its
-                //     progress but gains none, so a look at the top row of the screen (tabs, title
-                //     bars) can never complete a summon; frozen longer than FreezeCapUs it ends;
+                //   - past the inner line (AdvanceInsetCapPx, 20 px past the edge, short of the
+                //     summon threshold included): the gaze is still looking out; the run ADVANCES;
+                //   - from the inner line to ClearReturnMarginPx on screen: the run FREEZES — it
+                //     keeps its progress but gains none, so reading the top row of the screen
+                //     (tabs, title bars) cannot complete a summon; a run that credits no interval
+                //     for FreezeCapUs ends;
                 //   - ClearReturnMarginPx or more on screen: clearly back; the run ENDS.
-                // Progress is the time spent off-screen, counted over an interval only when both
-                // its samples are off-screen (a dip costs its whole interval, never gains).
+                // Progress is the time spent advancing, counted over an interval only when both its
+                // samples advance (a dip costs its whole interval, never gains).
                 var pastEdge = IsPastDockedEdge(sample);
                 var runStart = Volatile.Read(ref _summonRunUs);
+
                 var keep = pastEdge;
-                var offScreen = pastEdge || IsOffScreen(sample);
+                var advancing = IsAdvancing(sample);   // the inner line is min(cap, depth), so past-the-depth always advances
                 if (runStart != Unseeded && !pastEdge)
                 {
                     if (IsClearlyBackOnScreen(sample))
                         keep = false;
-                    else if (offScreen)
+                    else if (advancing)
                         keep = true;
                     else
                     {
-                        // Frozen: the clock for the freeze cap starts at the last off-screen sample.
+                        // Frozen: the clock for the freeze cap starts at the last advancing sample.
                         if (_summonFrozenSinceUs == Unseeded) _summonFrozenSinceUs = _summonLastUs;
                         keep = timestampUs - _summonFrozenSinceUs <= FreezeCapUs;
                     }
@@ -558,10 +616,12 @@ public sealed class ToolbarAutoHideController
                     }
                     else
                     {
-                        if (offScreen && _summonPrevOffScreen)
+                        if (advancing && _summonPrevOffScreen)
+                        {
                             _summonProgressUs += timestampUs - _summonLastUs;
-                        if (offScreen) _summonFrozenSinceUs = Unseeded;
-                        _summonPrevOffScreen = offScreen;
+                            _summonFrozenSinceUs = Unseeded;   // only a CREDITED interval restarts the freeze clock
+                        }
+                        _summonPrevOffScreen = advancing;
                         _summonLastUs = timestampUs;
                     }
                     if (_summonProgressUs >= _timings.SummonDelayUs)
@@ -577,7 +637,7 @@ public sealed class ToolbarAutoHideController
                     }
                     else
                     {
-                        EmitCue(_summonProgressUs);
+                        EmitCue(_summonProgressUs, timestampUs);
                     }
 
                     if (!_summonStartLogged && timestampUs - runStart >= 100_000 && _state == State.Hidden)
@@ -603,10 +663,7 @@ public sealed class ToolbarAutoHideController
                     if (runStart != Unseeded)
                     {
                         EndSummonRun();
-                        if (timestampUs - runStart >= 100_000)
-                            Diag(string.Create(
-                                System.Globalization.CultureInfo.InvariantCulture,
-                                $"summon run reset after {(timestampUs - runStart) / 1000} ms (raw y={sample.Y:F0}, x={sample.X:F0})"));
+                        LogRunReset(runStart, timestampUs, sample);
                     }
                 }
                 break;
@@ -616,13 +673,25 @@ public sealed class ToolbarAutoHideController
         return _state;
     }
 
-    /// <summary>Sends the live run's progress to the cue seam, only when its quantized step moves.</summary>
-    private void EmitCue(long progressUs)
+    /// <summary>The reset line, gated to runs of 100 ms or more exactly like the start line.</summary>
+    private void LogRunReset(long runStart, long timestampUs, GazePoint sample)
+    {
+        if (timestampUs - runStart >= 100_000)
+            Diag(string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"summon run reset after {(timestampUs - runStart) / 1000} ms (raw y={sample.Y:F0}, x={sample.X:F0})"));
+    }
+
+    /// <summary>Sends the live run's progress to the cue seam when its quantized step moves, and at
+    /// least every <see cref="CueRefreshUs"/> otherwise (the window's watchdog needs the heartbeat).</summary>
+    private void EmitCue(long progressUs, long timestampUs)
     {
         if (progressUs < CueShowAfterUs) return;
         var t = _timings;
         var step = (int)Math.Min(CueSteps, Math.Max(0, progressUs * CueSteps / Math.Max(1, t.SummonDelayUs)));
-        if (Interlocked.Exchange(ref _cueStep, step) == step) return;
+        var previous = Interlocked.Exchange(ref _cueStep, step);
+        if (previous == step && timestampUs - _cueLastEmitUs < CueRefreshUs) return;
+        _cueLastEmitUs = timestampUs;
         _visibility?.SetSummonCue((double)step / CueSteps);
     }
 
@@ -653,18 +722,19 @@ public sealed class ToolbarAutoHideController
         };
     }
 
-    // Past the screen edge itself (top: raw y < 0), whatever the summon depth: the zone where a live
+    // Past the screen edge (by AdvanceInsetPx), whatever the summon depth: the zone where a live
     // run ADVANCES. Same raw-coordinate domain and one-geometry-read discipline as IsPastDockedEdge.
-    private bool IsOffScreen(GazePoint s)
+    private bool IsAdvancing(GazePoint s)
     {
         if (!s.IsValid) return false;
         var g = _geometry;
+        var inset = AdvanceInsetOverridePx ?? Math.Min(AdvanceInsetCapPx, _timings.OffScreenMarginPx);
         return _edgeKey switch
         {
-            "top"    => s.Y < 0,
-            "bottom" => s.Y > g.ScreenH,
-            "left"   => s.X < 0,
-            "right"  => s.X > g.ScreenW,
+            "top"    => s.Y < -inset,
+            "bottom" => s.Y > g.ScreenH + inset,
+            "left"   => s.X < -inset,
+            "right"  => s.X > g.ScreenW + inset,
             _        => false,
         };
     }

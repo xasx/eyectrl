@@ -93,7 +93,7 @@ public class NoteGateCensusTests
         ["EyeCtrl.App/Overlays/TargetHighlightWindow.xaml"] = (
             "exempt", "the action-menu target highlight — shows only with the action menu (OverlayMessageCoordinator), a suspending state (review 01 M1)"),
         ["EyeCtrl.App/Overlays/SummonCueWindow.xaml"] = (
-            "exempt", "D5: the toolbar-summon cue — a 16 DIP strip along the docked edge, up only while a summon run is live (the gaze is PAST the screen edge, off-screen, so no note target can be gazed at the same moment), self-expiring (a 600 ms watchdog) and gone when the run resets or the bar appears. Click-through, owns no dwell target and no detector, and draws no content a reader rests on. For the sticky team's review before merge"),
+            "exempt", "D5: the toolbar-summon cue — a 16 DIP strip along the docked edge, up only while a summon run is live (the gaze is PAST the screen edge, off-screen, so no note target can be gazed at the same moment), self-expiring (a 600 ms watchdog) and gone when the run resets or the bar appears. Click-through, owns no dwell target and no detector, and draws no content a reader rests on. Notes keep at least 56 DIP from every screen edge (NoteLayout.EdgeMarginFloorDip), so the strip never covers a note card; the Move's place-here disc can reach the edge but cannot be dwelled while the gaze is off-screen. Sticky-confirmed"),
         ["EyeCtrl.App/Overlays/SplashWindow.xaml.cs"] = (
             "exempt", "the startup splash — shown once at startup (before any notes can exist) on its own thread and closed at readiness; click-through (L13), so it can never swallow a dwell either"),
         };

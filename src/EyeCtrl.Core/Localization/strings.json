@@ -4193,7 +4193,7 @@
     "args": []
   },
   "settings.dwell.toolbar_summon.label": {
-    "text": "Toolbar Summon Look (ms)",
+    "text": "Summon Toolbar (ms)",
     "who": "user",
     "where": "settings",
     "fit": "row",
@@ -4207,7 +4207,7 @@
     "args": []
   },
   "settings.dwell.toolbar_summon_depth.label": {
-    "text": "Toolbar Summon Depth (px)",
+    "text": "Summon Toolbar: Depth (px)",
     "who": "user",
     "where": "settings",
     "fit": "row",

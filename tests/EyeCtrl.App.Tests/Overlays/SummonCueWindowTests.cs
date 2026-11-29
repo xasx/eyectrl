@@ -126,9 +126,24 @@ public class SummonCueWindowTests
         {
             Check.That(window.IsClickThrough).IsTrue();
             Check.That(window.CueCanvas.IsHitTestVisible).IsFalse();
+
+            // The init property is not the claim; the claim is the real window style (review F6).
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            var style = GetWindowLong(handle, GwlExStyle);
+            Check.WithCustomMessage("WS_EX_TRANSPARENT must be set: the cue is click-through")
+                .That((style & WsExTransparent) != 0).IsTrue();
+            Check.WithCustomMessage("WS_EX_NOACTIVATE must be set: the cue never takes the foreground")
+                .That((style & WsExNoActivate) != 0).IsTrue();
         }
         finally { window.Close(); }
     }
+
+    private const int GwlExStyle = -20;
+    private const int WsExTransparent = 0x00000020;
+    private const int WsExNoActivate = 0x08000000;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr hwnd, int index);
 
     [Fact]
     public void TheCue_OwnsNoDwellTarget_AtTheSource()

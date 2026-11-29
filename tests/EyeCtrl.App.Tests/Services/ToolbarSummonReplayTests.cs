@@ -7,30 +7,31 @@ using NFluent;
 using Xunit;
 
 /// <summary>
-/// D5's replay (ticket "Done when"): the REAL controller (the shipped FREEZE rule) against
-/// synthetic summon attempts, side by side with two reference models:
-/// <list type="bullet">
-/// <item><b>today</b> — a run starts past the threshold and resets on the first sample short of it;</item>
-/// <item><b>wall-clock</b> — the first variant tried: a started run ends only 30 px clearly back on
-/// screen and completes 400 ms after its START, whatever the gaze did in between.</item>
-/// </list>
+/// D5's replay (ticket "Done when"; fixup-01 added correlated noise and the inner line): the REAL
+/// controller against synthetic summon attempts, next to a reference model of TODAY's rule (a run
+/// starts past the threshold and resets on the first sample short of it) and the controller with
+/// the inner advance line moved (0 / -10 px, via the replay-only override) so the variant table
+/// stays reproducible.
 ///
 /// <para>
 /// Why synthetic: the owner's logs (<c>eyectrl-20261112</c> … <c>-21</c>, 12.-21.11) hold ONE line per
 /// run start and per reset, with the raw y of the reset sample — not the gaze stream — so the
-/// attempts cannot be replayed sample by sample. What the logs do give is the shape to calibrate
-/// against: 93 logged resets, 86 of them with the reset sample still off-screen (80) or within 13 px
-/// of the edge (6) — the gaze hovering AT the threshold — and 7 a real look away (43 px or more on
-/// screen, up to 1617). The model is therefore a gaze that rests at a mean depth with tracker noise,
-/// 33 Hz (the log's 30 ms cadence), for a one-second attempt.
+/// attempts cannot be replayed sample by sample. What the logs give: 93 logged resets, 86 with the
+/// reset sample still off-screen (80) or within 13 px of the edge (6), 7 a real look away (43 px or
+/// more on screen, up to 1617). That justifies the 30 px clear margin. It does NOT fit the noise:
+/// sigma 15 px and the correlation are assumptions. The model is a gaze resting at a mean y with
+/// AR(1) tracker noise (stationary sigma 15 px, rho 0 = iid, 0.5, 0.7), 33 Hz (the log's 30 ms
+/// cadence). Correlated noise is the pessimistic case: it makes runs of consecutive samples in the
+/// strip next to the edge common, and consecutive samples are what credit progress (review F1b).
 /// </para>
 /// </summary>
 public class ToolbarSummonReplayTests
 {
-    private const double Sigma = 15;          // px of tracker noise at the screen edge
+    private const double Sigma = 15;
     private const long StepUs = 30_000;       // ~33 Hz, the cadence of the owner's log lines
     private const int Attempts = 2000;
-    private const int AttemptSamples = 34;    // ~1 s
+    private const int RestSamples = 34;       // ~1 s
+    private const int ReadingSamples = 100;   // 3 s of reading after the glance
 
     private readonly ITestOutputHelper _output;
     public ToolbarSummonReplayTests(ITestOutputHelper output) => _output = output;
@@ -40,6 +41,18 @@ public class ToolbarSummonReplayTests
         var u1 = 1.0 - rng.NextDouble();
         var u2 = rng.NextDouble();
         return Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
+    }
+
+    /// <summary>AR(1) noise with stationary sigma <see cref="Sigma"/>; rho 0 is the iid model.</summary>
+    private static Func<double> Noise(Random rng, double rho)
+    {
+        var n = Sigma * Gauss(rng);
+        var innovation = Math.Sqrt(1 - rho * rho) * Sigma;
+        return () =>
+        {
+            n = rho * n + innovation * Gauss(rng);
+            return n;
+        };
     }
 
     /// <summary>Today's rule, restated: start past -50, reset on any sample short of it.</summary>
@@ -59,23 +72,24 @@ public class ToolbarSummonReplayTests
         return false;
     }
 
-    /// <summary>The first variant: ends only at y &gt;= 30, completes 400 ms after the START.</summary>
-    private static bool ReachedWallClock(IReadOnlyList<double> ys)
+    private sealed class Probe : IToolbarVisibility
     {
-        long? run = null;
-        for (var i = 0; i < ys.Count; i++)
-        {
-            long t = i * StepUs;
-            if (ys[i] < -50) run ??= t;
-            else if (run is not null && ys[i] >= ToolbarAutoHideController.ClearReturnMarginPx) run = null;
-            if (run is not null && t - run.Value >= 400_000) return true;
-        }
-        return false;
+        public int Shows;
+        public void ShowToolbar() => Shows++;
+        public void HideToolbar(bool paused) { }
+        public void ForceShow() { }
+        public void PositionIndicator(string edge) { }
+        public void SetPauseIndicator(bool visible) { }
+        public void SetActive(bool active) { }
     }
 
-    private static bool ReachedFreeze(IReadOnlyList<double> ys)
+    /// <summary>The real controller; <paramref name="inset"/> null = the shipped inner line (20 px).</summary>
+    private static bool Reached(IReadOnlyList<double> ys, double? inset)
     {
-        var sut = new ToolbarAutoHideController(true, "Top", 1920, 1080, new PhysicalRect(810, 0, 300, 50), 5000, 400, 50);
+        var sut = new ToolbarAutoHideController(true, "Top", 1920, 1080, new PhysicalRect(810, 0, 300, 50), 5000, 400, 50)
+        {
+            AdvanceInsetOverridePx = inset,
+        };
         var vis = new Probe();
         sut.Attach(vis);
         sut.HideForTest(vis);
@@ -87,91 +101,133 @@ public class ToolbarSummonReplayTests
         return false;
     }
 
-    private static List<double> Rest(Random rng, double mean) =>
-        Enumerable.Range(0, AttemptSamples).Select(_ => mean + Sigma * Gauss(rng)).ToList();
-
-    private (double Today, double WallClock, double Freeze) Rates(Func<Random, List<double>> attempt, int seed)
+    /// <summary>Percent reached: today / inner line 0 / inner line -10 / SHIPPED (-20).</summary>
+    private static (double Today, double Line0, double Line10, double Shipped) Rates(
+        Func<Random, double[]> attempt, int seed)
     {
         var rng = new Random(seed);
-        int today = 0, wall = 0, freeze = 0;
+        int today = 0, l0 = 0, l10 = 0, shipped = 0;
         for (var a = 0; a < Attempts; a++)
         {
             var ys = attempt(rng);
             if (ReachedToday(ys)) today++;
-            if (ReachedWallClock(ys)) wall++;
-            if (ReachedFreeze(ys)) freeze++;
+            if (Reached(ys, 0)) l0++;
+            if (Reached(ys, 10)) l10++;
+            if (Reached(ys, null)) shipped++;
         }
-        return (100.0 * today / Attempts, 100.0 * wall / Attempts, 100.0 * freeze / Attempts);
+        double P(int n) => 100.0 * n / Attempts;
+        return (P(today), P(l0), P(l10), P(shipped));
     }
 
-    [Theory]
-    [InlineData(-35)]
-    [InlineData(-45)]
-    [InlineData(-55)]
-    [InlineData(-70)]
-    [InlineData(-100)]
-    public void ARestingGaze_NeverReachesLess_ThanToday(double meanY)
+    private static double[] Rest(Random rng, double rho, double mean, int samples)
     {
-        var r = Rates(rng => Rest(rng, meanY), 20261129);
-        _output.WriteLine($"rest at y={meanY}: today {r.Today:F1} %  wall-clock {r.WallClock:F1} %  freeze {r.Freeze:F1} %");
-
-        Check.That(r.Freeze).IsGreaterOrEqualThan(r.Today);
+        var nz = Noise(rng, rho);
+        return Enumerable.Range(0, samples).Select(_ => mean + nz()).ToArray();
     }
 
+    private static double[] GlanceThenRead(Random rng, double rho, int glanceSamples, double row)
+    {
+        var nz = Noise(rng, rho);
+        return Enumerable.Range(0, glanceSamples + ReadingSamples)
+            .Select(i => (i < glanceSamples ? -70.0 : row) + nz()).ToArray();
+    }
+
+    private void Print(string label, (double Today, double Line0, double Line10, double Shipped) r) =>
+        _output.WriteLine(
+            $"{label,-44} today {r.Today,5:F1}   y<0 {r.Line0,5:F1}   y<-10 {r.Line10,5:F1}   y<-20 (shipped) {r.Shipped,5:F1}");
+
+    // ── reach ──
+
     [Theory]
-    [InlineData(-45)]
-    [InlineData(-55)]
-    [InlineData(-70)]
-    public void AtTheThreshold_TheShippedRuleReachesAtLeast95Percent_WhereTodayReachesAFraction(double meanY)
+    [InlineData(-45, 0.0)]
+    [InlineData(-55, 0.0)]
+    [InlineData(-70, 0.0)]
+    [InlineData(-45, 0.5)]
+    [InlineData(-55, 0.5)]
+    [InlineData(-70, 0.5)]
+    [InlineData(-45, 0.7)]
+    [InlineData(-55, 0.7)]
+    [InlineData(-70, 0.7)]
+    public void AtTheThreshold_TheShippedRuleReachesAtLeast95Percent_WhereTodayReachesAFraction(double meanY, double rho)
     {
         // The owner's looks cluster here: median logged run start y=-90, resets pinned at -50..-36.
-        var r = Rates(rng => Rest(rng, meanY), 7);
-        _output.WriteLine($"headline y={meanY}: today {r.Today:F1} %  wall-clock {r.WallClock:F1} %  freeze {r.Freeze:F1} %");
+        // Mutation: advance on nothing / a stricter inner line → reach drops below the bar → RED.
+        var r = Rates(rng => Rest(rng, rho, meanY, RestSamples), 7);
+        Print($"rest at y={meanY}, rho {rho}", r);
 
-        Check.That(r.Freeze).IsGreaterOrEqualThan(95.0);
-        Check.That(r.Freeze).IsStrictlyGreaterThan(r.Today);
+        Check.That(r.Shipped >= 95.0).IsTrue();
+        Check.That(r.Shipped >= r.Today).IsTrue();
     }
 
     [Fact]
-    public void ADeliberateGlanceAway_SummonsNothing_UnderAnyRule()
+    public void AGlanceAway_SummonsNothing_UnderAnyRule()
     {
-        // 150 ms past the threshold, then a saccade to the middle of the screen: the wobble rule
-        // must not turn a look AWAY into a summon.
-        var r = Rates(rng => Enumerable.Range(0, AttemptSamples)
-            .Select(i => i < 5 ? -70 + Sigma * Gauss(rng) : 300 + Sigma * Gauss(rng)).ToList(), 11);
-        _output.WriteLine($"glance away: today {r.Today:F1} %  wall-clock {r.WallClock:F1} %  freeze {r.Freeze:F1} %");
+        // 150 ms past the threshold, then a saccade to the middle of the screen.
+        foreach (var rho in new[] { 0.0, 0.7 })
+        {
+            var r = Rates(rng =>
+            {
+                var nz = Noise(rng, rho);
+                return Enumerable.Range(0, RestSamples)
+                    .Select(i => (i < 5 ? -70.0 : 300.0) + nz()).ToArray();
+            }, 11);
+            Print($"glance away, rho {rho}", r);
 
-        Check.That(r.Today).IsEqualTo(0.0);
-        Check.That(r.WallClock).IsEqualTo(0.0);
-        Check.That(r.Freeze).IsEqualTo(0.0);
+            Check.That(r.Today).IsEqualTo(0.0);
+            Check.That(r.Line0).IsEqualTo(0.0);
+            Check.That(r.Shipped).IsEqualTo(0.0);
+        }
     }
+
+    // ── reading the top rows after a glance (the Midas-touch case) ──
 
     [Theory]
-    [InlineData(10)]
-    [InlineData(20)]
-    public void ALookAtTheTopRowsAfterADip_CompletesNoSummon_UnderTheShippedRule(double rowY)
+    [InlineData(150, 5, 0.7)]
+    [InlineData(150, 10, 0.7)]
+    [InlineData(150, 20, 0.7)]
+    [InlineData(330, 5, 0.7)]
+    [InlineData(330, 10, 0.7)]
+    [InlineData(330, 20, 0.7)]
+    [InlineData(330, 5, 0.5)]
+    [InlineData(330, 10, 0.5)]
+    [InlineData(150, 5, 0.0)]
+    [InlineData(330, 5, 0.0)]
+    public void ReadingTheTopRowsAfterAGlance_CompletesNoSummon_UnderTheShippedRule(int glanceMs, double row, double rho)
     {
-        // The Midas-touch case: 150 ms past the threshold, then a deliberate look at the top rows
-        // of the screen (tabs, title bars: +10 / +20 px). The wall-clock variant summons in a large
-        // share of these; the freeze rule's progress stops at the dip and the run ends after the
-        // freeze cap, so it summons only when noise throws stray samples back off-screen. Measured
-        // below, asserted to stay under 5 %.
-        var r = Rates(rng => Enumerable.Range(0, AttemptSamples)
-            .Select(i => i < 5 ? -70 + Sigma * Gauss(rng) : rowY + Sigma * Gauss(rng)).ToList(), 13);
-        _output.WriteLine($"look at y=+{rowY}: today {r.Today:F1} %  wall-clock {r.WallClock:F1} %  freeze {r.Freeze:F1} %");
+        // The ruling's bar: under 5 % at rho 0.7. With the inner line at y<0 the same cells give
+        // 28.8 / 9.7 / 0.1 / 54.2 / 29.6 / 4.9 % (see AdvanceInsetCapPx); mutation: inset 0 → RED.
+        var glanceSamples = glanceMs / 30;
+        var r = Rates(rng => GlanceThenRead(rng, rho, glanceSamples, row), 13);
+        Print($"{glanceMs} ms glance, read at +{row}, rho {rho}", r);
 
         Check.That(r.Today).IsEqualTo(0.0);
-        Check.That(r.Freeze < 5.0).IsTrue();
+        Check.That(r.Shipped < 5.0).IsTrue();
     }
 
-    private sealed class Probe : IToolbarVisibility
+    // ── the cost: a shallow hover (review F2) ──
+
+    [Fact]
+    public void AShallowHover_UnderNoise_SummonsAsMeasured_NotAsToday()
     {
-        public int Shows;
-        public void ShowToolbar() => Shows++;
-        public void HideToolbar(bool paused) { }
-        public void ForceShow() { }
-        public void PositionIndicator(string edge) { }
-        public void SetPauseIndicator(bool visible) { }
-        public void SetActive(bool active) { }
+        // TODAY's rule never summoned from a hover short of -50 (the logged 239 shallow holds).
+        // With wobble tolerance, one noise sample past -50 starts a run, and every later sample in
+        // the advance zone (past the inner line, -20) advances it, so at the DEFAULT depth a shallow
+        // look held for 1 to 3 s now also summons. Measured here, rho 0.7, hover mean y, 3 s; the
+        // asserts are BANDS around the measurement (the model is not a promise): hover -25 summons
+        // most of the time, -10 almost never, and it never exceeds the same hover under inner line 0.
+        // Mutation: inner line 0 → hover -10 climbs to ~19 % and the < 8 % band REDs.
+        foreach (var mean in new[] { -30.0, -25.0, -20.0, -15.0, -10.0, -5.0 })
+        {
+            var m = mean;
+            Print($"hover y={m} for 3 s, rho 0.7", Rates(rng => Rest(rng, 0.7, m, 100), 21));
+            Print($"hover y={m} for 1 s, rho 0.7", Rates(rng => Rest(rng, 0.7, m, 33), 21));
+        }
+
+        var at25 = Rates(rng => Rest(rng, 0.7, -25, 100), 21);
+        var at10 = Rates(rng => Rest(rng, 0.7, -10, 100), 21);
+        Check.That(at25.Today).IsEqualTo(0.0);
+        Check.That(at25.Shipped >= 70.0 && at25.Shipped <= 90.0).IsTrue();      // measured 80.5 %
+        Check.That(at10.Shipped < 8.0).IsTrue();                                // measured 3.5 %
+        Check.That(at10.Shipped <= at10.Line0).IsTrue();
     }
 }

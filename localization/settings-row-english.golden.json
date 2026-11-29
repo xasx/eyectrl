@@ -164,13 +164,13 @@
         },
         {
           "Id": "d_tool_summon",
-          "Label": "Toolbar Summon Look (ms)",
+          "Label": "Summon Toolbar (ms)",
           "Description": "How long to look past the screen edge to bring the hidden toolbar back.",
           "Modal": null
         },
         {
           "Id": "d_tool_summon_depth",
-          "Label": "Toolbar Summon Depth (px)",
+          "Label": "Summon Toolbar: Depth (px)",
           "Description": "How far past the screen edge to look. A smaller value summons from a shallower look; a larger one avoids accidental summons.",
           "Modal": null
         },

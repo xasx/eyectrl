@@ -40,6 +40,45 @@ public class ManualSelectionCloseReasonTests
         harness.Pump();
 
         harness.CheckExactlyOneClosedLine(MagnifierCloseReasons.EdgeClose);
+        Check.That(harness.ManualSelectionVM.LastCloseReason)
+            .IsEqualTo(MagnifierCloseReasons.EdgeClose);
+    }
+
+    /// <summary>T8 (the no-seat half): a close whose sender names the no-seat reason attributes the
+    /// close to it, both on the always-on INFO line and on the view model's LastCloseReason. The
+    /// plain ✕ above must keep edge-close.</summary>
+    [StaFact]
+    public void NoSeatClose_LogsTheNoSeatReason()
+    {
+        using var harness = Harness.Start();
+        harness.Messenger.Send(new ManualSelectionCloseMessage(MagnifierCloseReasons.NoSeat));
+        harness.Pump();
+
+        harness.CheckExactlyOneClosedLine(MagnifierCloseReasons.NoSeat);
+        Check.That(harness.ManualSelectionVM.LastCloseReason)
+            .IsEqualTo(MagnifierCloseReasons.NoSeat);
+    }
+
+    /// <summary>F4: a close that lands after the magnifier already left the active state must not
+    /// relabel the exit — the same state guard the backdrop path uses. This is the no-seat
+    /// continuation and a ✕ dwell landing in the same dispatcher turns.</summary>
+    [StaFact]
+    public void ACloseAfterTheStateLeft_DoesNotRelabelTheExit()
+    {
+        using var harness = Harness.Start();
+        harness.Messenger.Send(new ManualSelectionCloseMessage(MagnifierCloseReasons.NoSeat));
+        harness.Pump();
+        harness.CheckExactlyOneClosedLine(MagnifierCloseReasons.NoSeat);
+
+        // The ✕ in the race this guards: its close message arrives after the no-seat close already
+        // left ManualSelectionActive (FreeLook by now).
+        harness.Messenger.Send(new ManualSelectionCloseMessage());
+        harness.Pump();
+
+        Check.WithCustomMessage("A close that lands in FreeLook must not relabel the recorded exit.")
+            .That(harness.ManualSelectionVM.LastCloseReason)
+            .IsEqualTo(MagnifierCloseReasons.NoSeat);
+        Check.That(harness.ClosedLines()).HasSize(1);
     }
 
     [StaFact]
@@ -112,6 +151,7 @@ public class ManualSelectionCloseReasonTests
         internal WeakReferenceMessenger Messenger { get; } = new();
         internal InteractionManager InteractionManager { get; }
         internal TestFakes.FakeEscapeHatch Hatch { get; }
+        internal ManualSelectionOverlayViewModel ManualSelectionVM { get; }
         internal List<string> Messages { get; } = new();
 
         private Harness()
@@ -126,6 +166,7 @@ public class ManualSelectionCloseReasonTests
 
             var settings = new EyeCtrlSettings();
             var manualSelectionVm = new ManualSelectionOverlayViewModel(settings, Messenger);
+            ManualSelectionVM = manualSelectionVm;
             var modal = new ModalInteractionState();
             _messageCoordinator = new OverlayMessageCoordinator(
                 new ToolbarLifecycleCoordinator(modal), new OverlayVmBindingCoordinator(modal));

@@ -75,8 +75,9 @@ public class StrandingLedgerWiringTests
         h.Messenger.Send(new PauseToggledMessage(source));   // resume
         Check.That(h.Engine.InteractionManager.CurrentState).IsEqualTo(InteractionState.FreeLook);
 
-        Check.That(h.Lines).Contains($"STRAND-E1 pause_enter src={source}");
-        Check.That(h.Lines).Contains($"STRAND-E1 pause_exit src={source} paused_ms=0");
+        Check.That(h.Lines).ContainsExactly(
+            $"STRAND-E1 pause_enter src={source}",
+            $"STRAND-E1 pause_exit src={source} paused_ms=0");
 
         h.Ledger.EndSession();
         Check.That(h.Lines[^1]).Contains(gaze ? "left_gaze=1" : "left_other=1");
@@ -90,8 +91,9 @@ public class StrandingLedgerWiringTests
         h.Engine.InteractionManager.TogglePause();
         h.Engine.InteractionManager.TogglePause();
 
-        Check.That(h.Lines).Contains("STRAND-E1 pause_enter src=unknown");
-        Check.That(h.Lines).Contains("STRAND-E1 pause_exit src=unknown paused_ms=0");
+        Check.That(h.Lines).ContainsExactly(
+            "STRAND-E1 pause_enter src=unknown",
+            "STRAND-E1 pause_exit src=unknown paused_ms=0");
     }
 
     [StaFact]
@@ -137,6 +139,9 @@ public class StrandingLedgerWiringTests
         Check.That(source.Contains("StrandingLedger.RecordRefusedSecondLaunch(", StringComparison.Ordinal))
             .IsTrue();
         Check.That(source.Contains("_strandingLedger.StartSession()", StringComparison.Ordinal)).IsTrue();
+        Check.That(source.Contains(
+            "_strandingLedger.OnPauseEntered(StrandingLedger.PauseSources.Startup)",
+            StringComparison.Ordinal)).IsTrue();
     }
 
     [Fact]

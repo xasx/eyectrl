@@ -608,6 +608,13 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
             // the ledger pairs the two, and a bare close would look like a visit that never began.
             if (wasOpen && closeSource is not null)
                 _ledger?.OnBackstageClosed(closeSource);
+
+            // Review-backstage-02 F4: ANY close settles the carried exit. If the menu closed and
+            // the App is still running, the pending exit demonstrably did not happen — this covers
+            // HandleRestart's deliberately silent in-flight drop, a hung restart handshake, and
+            // Quit, none of which is guaranteed to send a refusal message. The teardown path has
+            // already read the carried source for its closeSource argument above.
+            _pendingExitSource = null;
         }
     }
 }

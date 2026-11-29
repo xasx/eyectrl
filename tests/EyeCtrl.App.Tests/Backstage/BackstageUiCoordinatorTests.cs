@@ -342,6 +342,30 @@ public class BackstageUiCoordinatorTests
     }
 
     [StaFact]
+    public void StrandingLedger_AMenuClosedWhileRunning_ClearsTheCarriedExitSource()
+    {
+        // Backstage review-02 F4: a carried exit source must not survive the menu closing while
+        // the App keeps running (the silent in-flight restart drop, a hung handshake, Quit).
+        using var h = new Harness();
+        h.Coordinator.ShowBackstage();
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.RestartCardId);
+        h.BackstageVm.ActivateForMouse(BackstageWindow.RestartChoiceId);   // carries card_restart
+
+        // Close the menu by its Close disc (the same target a gaze dwell fires) while running.
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.CloseTargetId);
+        Check.That(h.Coordinator.IsOpen).IsFalse();
+
+        // Reopen for a later visit, then tear down with the menu on screen: the stale carry from
+        // the earlier Restart choice must not label this visit's teardown.
+        h.Coordinator.ShowBackstage();
+        h.Coordinator.Dispose();
+
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=shutdown open_ms=0");
+        Check.That(h.Lines.Any(line =>
+            line.Contains("src=card_restart", StringComparison.Ordinal))).IsFalse();
+    }
+
+    [StaFact]
     public void StrandingLedger_AutoClose_NamesItsSourceAndSummaryKey()
     {
         // Wave D's Backstage auto-close branch passes this id; a cancelled countdown is not a close

@@ -3,6 +3,7 @@ namespace EyeCtrl.App.Overlays;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -115,7 +116,12 @@ public partial class BackstageWindow : OverlayWindow
     internal const string UninstallModalId = "backstage_uninstall_confirm";
     internal const string InstallFailedModalId = "backstage_install_failed";
 
-    private enum BackstageModal
+    /// <summary>
+    /// F2 / the enum-classification ruling: the modal kinds. The classification is keyed on this
+    /// enum, never on the string id: <see cref="OpenModal"/> derives the id from the member, so no
+    /// inline literal can be passed, and a new member is caught by the classification ratchet.
+    /// </summary>
+    internal enum BackstageModal
     {
         None,
         QuitConfirm,
@@ -127,6 +133,42 @@ public partial class BackstageWindow : OverlayWindow
         UninstallConfirm,
         InstallFailed,
     }
+
+    /// <summary>
+    /// The DECISION modals: only these suspend the auto-close deadline. Hand-written on purpose,
+    /// and deliberately independent of <see cref="NoticeModalKinds"/>; see the ratchet.
+    /// </summary>
+    internal static readonly IReadOnlyList<BackstageModal> ConfirmationModalKinds =
+    [
+        BackstageModal.QuitConfirm,
+        BackstageModal.RestartConfirm,
+        BackstageModal.UpdateConfirm,
+        BackstageModal.RollbackConfirm,
+        BackstageModal.UninstallConfirm,
+    ];
+
+    /// <summary>
+    /// The one-button notices: the deadline keeps running while one is up. Hand-written and
+    /// deliberately NOT derived from <c>Enum.GetValues().Except(confirmation list)</c>: deriving it
+    /// would make the classification ratchet pass by construction for ever, so a new enum member
+    /// could ship unclassified. The ratchet asserts union == every non-None member and
+    /// intersection == empty against these two independent production lists.
+    /// </summary>
+    internal static readonly IReadOnlyList<BackstageModal> NoticeModalKinds =
+    [
+        BackstageModal.RestartInProgress,
+        BackstageModal.RestartRefused,
+        BackstageModal.InstallFailed,
+    ];
+
+    /// <summary>
+    /// F2: only a confirmation suspends the deadline. The runtime default for anything not in the
+    /// confirmation list is NOTICE — the deadline keeps running. An auto-close that dismisses an
+    /// unknown confirmation is a recoverable cancel; an unknown id silently suspending the
+    /// deadline is the stranding state this feature exists to prevent.
+    /// </summary>
+    internal static bool IsConfirmationModal(BackstageModal modal) =>
+        ConfirmationModalKinds.Contains(modal);
 
     private IMessenger? _messenger;
     private BackstageViewModel? _vm;
@@ -141,6 +183,9 @@ public partial class BackstageWindow : OverlayWindow
 
     private DwellArcButton? _closeDisc;
     private Border? _pausedBadge;
+    private Border? _autoCloseBadge;
+    private TextBlock? _autoCloseLabel;
+    private int _autoCloseSeconds;
     private readonly Dictionary<string, ActionCardFace> _cards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ModalChoiceFace> _modalChoices = new(StringComparer.Ordinal);
     private readonly HashSet<string> _registeredChoiceIds = new(StringComparer.Ordinal);
@@ -205,6 +250,12 @@ public partial class BackstageWindow : OverlayWindow
     /// <summary>True while a confirmation/notice owns the modal overlay.</summary>
     internal bool IsModalOpen => _vm?.IsModalOpen ?? false;
 
+    /// <summary>
+    /// The open modal's classification, read from the window's typed <see cref="BackstageModal"/>
+    /// state — the enum-derived id is the VM's wire id, but suspension keys on the enum.
+    /// </summary>
+    internal bool IsConfirmationModalOpen => IsConfirmationModal(_modal);
+
     /// <summary>The face a test/measurer reads for one card.</summary>
     internal ActionCardFace? CardFace(string cardId) => _cards.GetValueOrDefault(cardId);
 
@@ -239,6 +290,52 @@ public partial class BackstageWindow : OverlayWindow
     internal string ClockTimeForTest => ClockTimeText.Text;
     internal string ClockDateForTest => ClockDateText.Text;
 
+    /// <summary>Test seam: the whole second the auto-close pill is showing, or 0 when hidden.</summary>
+    internal int AutoCloseCountdownSecondsForTest => _autoCloseSeconds;
+
+    /// <summary>Test seam: the pill's rendered text, or null once it is hidden (F3: never stale).</summary>
+    internal string? AutoCloseCountdownTextForTest =>
+        _autoCloseSeconds == 0 ? null : _autoCloseLabel?.Text;
+
+    /// <summary>
+    /// Wave D: renders the final-seconds notice, or hides it when <paramref name="seconds"/> is 0.
+    /// The pill is the same production <see cref="BuildStatusBadge"/> control the status strip
+    /// uses, so the <c>backstageBadge</c> fit class measures the face the owner actually sees.
+    /// <para>
+    /// F1: the host is always laid out (its slot is reserved in <see cref="Configure"/>); this
+    /// method only switches the BADGE's Visibility. Showing/hiding the countdown therefore changes
+    /// no row height and moves no card or close-disc hit rect.
+    /// </para>
+    /// </summary>
+    internal void SetAutoCloseCountdown(int seconds)
+    {
+        if (_autoCloseBadge is null || _autoCloseLabel is null)
+            return;
+
+        if (seconds <= 0)
+        {
+            if (_autoCloseSeconds == 0)
+                return;
+
+            _autoCloseSeconds = 0;
+            // Clear the text and the automation name. The badge stays in the layout tree as
+            // Hidden (not Collapsed), so the reserved slot keeps its height.
+            _autoCloseLabel.Text = string.Empty;
+            AutomationProperties.SetName(_autoCloseBadge, string.Empty);
+            _autoCloseBadge.Visibility = Visibility.Hidden;
+            return;
+        }
+
+        if (seconds == _autoCloseSeconds && _autoCloseBadge.Visibility == Visibility.Visible)
+            return;
+
+        var text = StringTable.Current.T("overlays.backstage.autoClose.countdown", seconds);
+        _autoCloseLabel.Text = text;
+        AutomationProperties.SetName(_autoCloseBadge, text);
+        _autoCloseSeconds = seconds;
+        _autoCloseBadge.Visibility = Visibility.Visible;
+    }
+
     /// <summary>
     /// Wires the window to its view model and the coordinator's actions. A fresh window is built
     /// per open, so this runs once per session; the VM is the app-lifetime singleton.
@@ -270,7 +367,16 @@ public partial class BackstageWindow : OverlayWindow
         TitleText.Text = StringTable.Current.T("overlays.toolbar.backstage");
         SessionLabel.Text = StringTable.Current.T("overlays.backstage.session");
         _pausedBadge = BuildStatusBadge(StringTable.Current.T("overlays.backstage.status.paused"), accent: true);
-        PausedBadgeHost.Content = _pausedBadge;
+        PausedBadgeHost.Content = _pausedBadge;   // ApplyPausedBadge() below owns its initial Visibility.
+
+        // F1: reserve the countdown slot BEFORE ShowSession's queued UpdatePositions. The host is
+        // always laid out; the badge starts Hidden, and SetAutoCloseCountdown only switches its
+        // Visibility, so the header row's height never changes.
+        _autoCloseBadge = BuildStatusBadge(string.Empty, accent: true);
+        _autoCloseLabel = (TextBlock)_autoCloseBadge.Child;
+        AutomationProperties.SetAutomationId(_autoCloseBadge, "Backstage_AutoCloseCountdown");
+        _autoCloseBadge.Visibility = Visibility.Hidden;
+        AutoCloseBadgeHost.Content = _autoCloseBadge;
 
         vm.PropertyChanged += OnVmPropertyChanged;
         vm.CardActivated += OnCardActivated;
@@ -538,11 +644,18 @@ public partial class BackstageWindow : OverlayWindow
 
     private void ApplyPausedBadge()
     {
-        if (PausedBadgeHost.Content is null && _pausedBadge is not null)
+        if (_pausedBadge is null)
+            return;
+        if (PausedBadgeHost.Content is null)
             PausedBadgeHost.Content = _pausedBadge;
-        PausedBadgeHost.Visibility = _vm?.PausedIndicatorVisible == true
+
+        // F1 for the paused badge: the HOST is always laid out (its XAML has no Visibility and is
+        // never collapsed); only the badge's Visibility changes. `Collapsed` on the badge here
+        // would shrink the header and move every card/close hit rect, which is the original defect.
+        // This method owns the initial state; Configure does not write this property.
+        _pausedBadge.Visibility = _vm?.PausedIndicatorVisible == true
             ? Visibility.Visible
-            : Visibility.Collapsed;
+            : Visibility.Hidden;
     }
 
     // ── Cards ─────────────────────────────────────────────────────────────────────────────────
@@ -748,7 +861,7 @@ public partial class BackstageWindow : OverlayWindow
                 StringTable.Current.T("overlays.backstage.modal.cancel"),
                 ModalChoiceKind.Neutral, null),
         };
-        OpenModal(BackstageModal.QuitConfirm, QuitModalId,
+        OpenModal(BackstageModal.QuitConfirm,
             StringTable.Current.T("overlays.backstage.quit.confirm.title"),
             StringTable.Current.T("overlays.backstage.quit.confirm.body"),
             choices);
@@ -783,7 +896,7 @@ public partial class BackstageWindow : OverlayWindow
             StringTable.Current.T("overlays.backstage.modal.cancel"),
             ModalChoiceKind.Neutral, null));
 
-        OpenModal(BackstageModal.RestartConfirm, RestartModalId,
+        OpenModal(BackstageModal.RestartConfirm,
             title, StringTable.Current.T(bodyKey), choices);
     }
 
@@ -807,7 +920,7 @@ public partial class BackstageWindow : OverlayWindow
                 StringTable.Current.T("update.confirm.later"),
                 ModalChoiceKind.Negative, null),
         };
-        OpenModal(BackstageModal.UpdateConfirm, UpdateModalId,
+        OpenModal(BackstageModal.UpdateConfirm,
             StringTable.Current.T("update.confirm.title", offer.Version),
             StringTable.Current.T("update.confirm.detail"),
             choices);
@@ -829,7 +942,7 @@ public partial class BackstageWindow : OverlayWindow
                 StringTable.Current.T("rollback.confirm.later"),
                 ModalChoiceKind.Negative, null),
         };
-        OpenModal(BackstageModal.RollbackConfirm, RollbackModalId,
+        OpenModal(BackstageModal.RollbackConfirm,
             StringTable.Current.T("rollback.confirm.title", gate.PreviousVersion ?? ""),
             string.Empty,
             choices);
@@ -855,7 +968,7 @@ public partial class BackstageWindow : OverlayWindow
                 StringTable.Current.T("overlays.backstage.modal.cancel"),
                 ModalChoiceKind.Neutral, null),
         };
-        OpenModal(BackstageModal.UninstallConfirm, UninstallModalId,
+        OpenModal(BackstageModal.UninstallConfirm,
             StringTable.Current.T("overlays.backstage.uninstall.confirm.title"),
             BuildUninstallConfirmBody(),
             choices);
@@ -896,13 +1009,13 @@ public partial class BackstageWindow : OverlayWindow
                 StringTable.Current.T("overlays.backstage.modal.dismiss"),
                 ModalChoiceKind.Affirmative, null),
         };
-        OpenModal(BackstageModal.InstallFailed, InstallFailedModalId,
+        OpenModal(BackstageModal.InstallFailed,
             title: string.Empty,
             body: StringTable.Current.T("overlays.backstage.install.startFailed"),
             choices);
     }
 
-    private void OpenModal(BackstageModal modal, string modalId, string title, string body,
+    private void OpenModal(BackstageModal modal, string title, string body,
         IReadOnlyList<ModalChoice> choices)
     {
         if (_vm is null)
@@ -967,7 +1080,7 @@ public partial class BackstageWindow : OverlayWindow
         }
 
         ModalOverlay.Visibility = Visibility.Visible;
-        _vm.ShowModal(modalId);
+        _vm.ShowModal(IdFor(modal));
 
         // Register the REAL rectangles after the modal is laid out. ShowModal has already cleared
         // every background target; each choice is registered held and only positioned once its
@@ -975,6 +1088,25 @@ public partial class BackstageWindow : OverlayWindow
         UpdateLayout();
         UpdateModalChoicePositions();
     }
+
+    /// <summary>
+    /// The VM's wire id, derived from the typed modal member. The raise site has no id parameter
+    /// to pass; a new modal is a new enum member, and the non-exhaustive switch flags it before the
+    /// classification ratchet fails.
+    /// </summary>
+    private static string IdFor(BackstageModal modal) => modal switch
+    {
+        BackstageModal.QuitConfirm => QuitModalId,
+        BackstageModal.RestartConfirm => RestartModalId,
+        BackstageModal.RestartInProgress => RestartInProgressModalId,
+        BackstageModal.RestartRefused => RestartRefusedModalId,
+        BackstageModal.UpdateConfirm => UpdateModalId,
+        BackstageModal.RollbackConfirm => RollbackModalId,
+        BackstageModal.UninstallConfirm => UninstallModalId,
+        BackstageModal.InstallFailed => InstallFailedModalId,
+        BackstageModal.None => throw new ArgumentOutOfRangeException(
+            nameof(modal), modal, "None is not a raised modal."),
+    };
 
     private void UpdateModalChoicePositions()
     {
@@ -1157,7 +1289,7 @@ public partial class BackstageWindow : OverlayWindow
             return;
 
         var target = _targetLanguage?.Invoke() ?? UiLanguage.System;
-        OpenModal(BackstageModal.RestartInProgress, RestartInProgressModalId,
+        OpenModal(BackstageModal.RestartInProgress,
             title: string.Empty,
             body: RestartNotices.InProgressMessage(target),
             choices: RestartNotices.InProgressChoices(target));
@@ -1169,7 +1301,7 @@ public partial class BackstageWindow : OverlayWindow
             return;
 
         var target = _targetLanguage?.Invoke() ?? UiLanguage.System;
-        OpenModal(BackstageModal.RestartRefused, RestartRefusedModalId,
+        OpenModal(BackstageModal.RestartRefused,
             title: string.Empty,
             body: reason,
             choices: RestartNotices.RefusedChoices(target));

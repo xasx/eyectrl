@@ -161,6 +161,10 @@ internal static class AppFitMeasurers
                     CultureInfo.InvariantCulture, item.Text, "10.99.9999.9999", "10.99.9999.9999")];
             case "overlays.backstage.rollback.description":
                 return [string.Format(CultureInfo.InvariantCulture, item.Text, "10.99.9999.9999")];
+            // Wave D's auto-close pill: the seconds argument counts 10 down to 1, so "10" is the
+            // widest form the badge can ever carry.
+            case "overlays.backstage.autoClose.countdown":
+                return [string.Format(CultureInfo.InvariantCulture, item.Text, "10")];
         }
 
         if (item.Args.Count > 0)

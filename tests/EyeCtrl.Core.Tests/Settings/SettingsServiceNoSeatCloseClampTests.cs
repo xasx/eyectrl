@@ -5,11 +5,12 @@ using EyeCtrl.Core.Settings;
 
 /// <summary>
 /// The no-seat auto-close knobs (added in #406) are JSON-only, hand-editable values, so they must
-/// clamp at load like their targeting neighbours: an out-of-range value must cost one value, never
-/// the section or the file. Two shapes need care — NoSeatCloseMs has a 1–299 hole between "off"
-/// (0) and the 300 ms floor, and a NaN margin must take the default 40 because Math.Clamp passes
-/// NaN through while Validate (correctly) rejects it; NaN has no JSON spelling, so that one row
-/// reaches the clamp through its internal seam (InternalsVisibleTo).
+/// clamp at load like their targeting neighbours: the clamp repairs a hand-edited value in place,
+/// where the #153 repair would otherwise drop it to its default (or, beside a second fault in the
+/// same section, revert the section). Two shapes need care — NoSeatCloseMs has a 1–299 hole
+/// between "off" (0) and the 300 ms floor, and a NaN margin must take the default 40 because
+/// Math.Clamp passes NaN through while Validate (correctly) rejects it; NaN has no JSON spelling,
+/// so that one row reaches the clamp through its internal seam (InternalsVisibleTo).
 /// Fixtures persist through GUID-suffixed writer mutexes, never the production name.
 /// </summary>
 public class SettingsServiceNoSeatCloseClampTests
@@ -21,33 +22,37 @@ public class SettingsServiceNoSeatCloseClampTests
         Path.Combine(Path.GetTempPath(), $"eyectrl_test_{Guid.NewGuid()}.json");
 
     /// <summary>Saves a file whose tuned neighbours are all valid and non-default, then hand-edits
-    /// one manual-selection key with a RAW JSON literal — raw so 1e999 can express ±∞, which no
+    /// manual-selection keys with RAW JSON literals — raw so 1e999 can express ±∞, which no
     /// double.ToString round-trip can write.</summary>
-    private static EyeCtrlSettings LoadWith(string key, string rawValue, out string path)
+    private static EyeCtrlSettings LoadWithEdits(out string path, params (string Key, string RawValue)[] edits)
     {
         path = TempPath();
         var settings = new EyeCtrlSettings();
-        settings.ManualSelection.MagnificationLevel = 4.0;
+        settings.ManualSelection.MagnificationLevel = 3.0;
         settings.ManualSelection.HoldOutlierSkipLimit = 7;
         settings.Dwell.ActivationButtonDwellMs = 500;
         var service = new SettingsService(path, SettingsWriter.App, TestMutexName());
         service.Save(settings);
 
         var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-        root["manualSelection"]![key] = JsonNode.Parse(rawValue);
+        foreach (var (key, rawValue) in edits)
+            root["manualSelection"]![key] = JsonNode.Parse(rawValue);
         File.WriteAllText(path, root.ToJsonString());
 
         return service.Load();
     }
 
+    private static EyeCtrlSettings LoadWith(string key, string rawValue, out string path) =>
+        LoadWithEdits(out path, (key, rawValue));
+
     /// <summary>The load-level pin's other half: every tuned neighbour still reads back, so the
-    /// file was repaired in place and not reset. Validate() must also be clean, else the very
-    /// next Save throws.</summary>
+    /// section was repaired in place and not reverted. Validate() must also be clean, else the
+    /// very next Save throws.</summary>
     private static void AssertTunedNeighboursSurvived(EyeCtrlSettings loaded)
     {
-        Check.That(loaded.ManualSelection.MagnificationLevel).IsEqualTo(4.0);
+        Check.That(loaded.ManualSelection.MagnificationLevel).IsEqualTo(3.0);
         Check.That(loaded.ManualSelection.HoldOutlierSkipLimit).IsEqualTo(7);
-        Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(500);
+        Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(500);   // another section, untouched
         Check.That(loaded.Validate()).IsEmpty();
     }
 
@@ -86,6 +91,28 @@ public class SettingsServiceNoSeatCloseClampTests
         {
             Check.That(loaded.ManualSelection.NoSeatCloseMarginLogical).IsEqualTo(expected);
             AssertTunedNeighboursSurvived(loaded);
+        }
+        finally { File.Delete(path); }
+    }
+
+    // ── Two faults in one section: the case only the clamps save ─────────────────────────────────
+
+    [Fact]
+    public void Load_BothNoSeatKeysBad_ClampsBoth_AndTheSectionIsNotReverted()
+    {
+        // Two faults in one manualSelection section: the #153 drop-one repair cannot rescue the
+        // section, so without the clamps the WHOLE SECTION reverts and every tuned neighbour is
+        // lost. The neighbour asserts come FIRST, so that mutant (both clamps removed) fails here
+        // rather than at the value lines — a single-key row cannot see the difference.
+        var loaded = LoadWithEdits(out var path,
+            ("noSeatCloseMs", "7000"), ("noSeatCloseMarginLogical", "999"));
+        try
+        {
+            Check.That(loaded.ManualSelection.HoldOutlierSkipLimit).IsEqualTo(7);
+            Check.That(loaded.ManualSelection.MagnificationLevel).IsEqualTo(3.0);
+            Check.That(loaded.ManualSelection.NoSeatCloseMs).IsEqualTo(5000);
+            Check.That(loaded.ManualSelection.NoSeatCloseMarginLogical).IsEqualTo(400.0);
+            Check.That(loaded.Validate()).IsEmpty();
         }
         finally { File.Delete(path); }
     }

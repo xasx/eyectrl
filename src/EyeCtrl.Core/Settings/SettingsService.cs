@@ -551,16 +551,17 @@ public class SettingsService
     }
 
     // The commit-rule and no-seat auto-close settings landed unguarded-by-setter, like the
-    // gaze-indicator visuals, so a hand-edited file must clamp rather than trip a validation
-    // rejection: an out-of-range value must cost one value, not the user's whole settings file.
-    // StabilityWindowSize is additionally lifted to StabilitySampleCount so the pair passes
-    // Validate: K > M is rejected there, and Save throws on a rejected pair. (The onset itself is
-    // not impossible at K > M — ManualSelectionDwellService uses Max(M, K) — so the lift is about
-    // the save contract.) The no-seat knobs have their own shapes: NoSeatCloseMs is 0 (off) or
-    // 300–5000, so the 1–299 hole lifts to 300 and a negative value means off, never an invented
-    // instant close; the margin is 0–400, with NaN taking the default 40 (Math.Clamp passes NaN
-    // through and Validate rejects it, so the value would be dropped rather than repaired). Internal: the NaN
-    // boundary has no JSON spelling, so the boundary table reaches the clamp directly
+    // gaze-indicator visuals, so a hand-edited out-of-range value is clamped in place. Without
+    // that it would be dropped to its default by the #153 repair — or, beside a second fault
+    // in the same section, cost the section. StabilityWindowSize is additionally lifted to
+    // StabilitySampleCount so the pair passes Validate: K > M is rejected there, and Save throws
+    // on a rejected pair. (The onset itself is not impossible at K > M —
+    // ManualSelectionDwellService uses Max(M, K) — so the lift is about the save contract.) The
+    // no-seat knobs have their own shapes: NoSeatCloseMs is 0 (off) or 300–5000, so the 1–299
+    // hole lifts to 300 and a negative value means off, never an invented instant close; the
+    // margin is 0–400, with NaN taking the default 40 (Math.Clamp passes NaN through and
+    // Validate rejects it, so the value would be dropped rather than repaired). Internal: the
+    // NaN boundary has no JSON spelling, so the boundary table reaches the clamp directly
     // (InternalsVisibleTo).
     internal void ClampManualSelectionTargeting(ManualSelectionSettings ms)
     {

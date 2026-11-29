@@ -161,8 +161,8 @@ public class CrashDialogWiringRatchetTests
     public void App_HasNoStaticConstructor_BeforeTheDialogIsDisabled()
     {
         var offenders = AppPartialSources()
-            .Where(f => SourceScanner.StripComments(File.ReadAllText(f))
-                .Contains("static App(", StringComparison.Ordinal))
+            .Where(f => Regex.IsMatch(
+                SourceScanner.StripComments(File.ReadAllText(f)), @"\bstatic\s+App\s*\("))
             .Select(Path.GetFileName)
             .ToList();
 
@@ -170,7 +170,7 @@ public class CrashDialogWiringRatchetTests
                 $"a static App constructor exists (in: {string.Join(", ", offenders)}): it (and "
                 + "every static field initializer) runs BEFORE the instance constructor body the "
                 + "Disable() ratchet pins, so user code would run while the WER crash dialog is "
-                + "still on.")
+                + "still on. (H3: whitespace-tolerant — 'static App ()' evaded the literal match.)")
             .That(offenders).IsEmpty();
     }
 
@@ -381,7 +381,12 @@ public class CrashDialogWiringRatchetTests
     /// </summary>
     private static bool IsSideEffectingInitializer(string statement)
     {
-        if (statement.Contains("extern", StringComparison.Ordinal))
+        // H2: 'extern' must be a token of the DECLARATION region, not a substring — the old
+        // Contains matched 'private readonly int _externalProbe = ...' as if it were a
+        // P/Invoke. The region skips leading attribute blocks first, because a named argument
+        // inside [DllImport(.., CharSet = CharSet.Unicode)] would otherwise truncate the
+        // declaration part at its own '='.
+        if (IsExternDeclaration(statement))
             return false;
 
         int assignment = AssignmentIndex(statement);
@@ -404,6 +409,41 @@ public class CrashDialogWiringRatchetTests
     }
 
     /// <summary>
+    /// True if the statement declares an <c>extern</c> member: 'extern' is a whole token of the
+    /// declaration region — the statement with leading attribute blocks skipped, up to the
+    /// assignment — so '_externalProbe' is NOT one (review-03 H2) while a P/Invoke is.
+    /// </summary>
+    private static bool IsExternDeclaration(string statement)
+    {
+        int i = 0;
+        while (i < statement.Length)
+        {
+            while (i < statement.Length && char.IsWhiteSpace(statement[i]))
+                i++;
+
+            if (i < statement.Length && statement[i] == '[')
+            {
+                int close = statement.IndexOf(']', i);
+                if (close < 0)
+                    return false;
+
+                i = close + 1;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        string declaration = statement[i..];
+        int assignment = AssignmentIndex(declaration);
+        string region = assignment >= 0 ? declaration[..assignment] : declaration;
+        return region
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Any(token => token == "extern");
+    }
+
+    /// <summary>
     /// True if the whole initializer expression is a literal — the only shapes that cannot run
     /// code while the WER crash dialog is still on (review-02 G1). A parameterless
     /// <c>() =&gt;</c> lambda is trivial when its BODY is (creating it invokes nothing);
@@ -422,8 +462,10 @@ public class CrashDialogWiringRatchetTests
         if (NumericLiteral.IsMatch(t) || CharLiteral.IsMatch(t))
             return true;
 
-        // A plain or verbatim string literal ('$"-{interp}"' and raw strings stay flagged).
-        if ((t.StartsWith("\"") || t.StartsWith("@\"")) && t.EndsWith("\""))
+        // A plain or verbatim string literal, FULLY ANCHORED (review-03 H1: '"" + .. + ""'
+        // starts and ends with a quote but is a concatenation). '$"-{interp}"' and raw
+        // strings stay flagged.
+        if (StringLiteral.IsMatch(t) || VerbatimStringLiteral.IsMatch(t))
             return true;
 
         if (t.StartsWith("("))
@@ -461,4 +503,10 @@ public class CrashDialogWiringRatchetTests
         RegexOptions.Compiled);
 
     private static readonly Regex CharLiteral = new(@"^'(\\.|[^\\'])'$", RegexOptions.Compiled);
+
+    // H1: a string literal must be fully anchored — '"" + expr + ""' is a concatenation, not a
+    // literal. Regular form allows escapes; the verbatim form's only escape is the doubled quote.
+    private static readonly Regex StringLiteral = new("^\"([^\"\\\\\\r\\n]|\\\\.)*\"$", RegexOptions.Compiled);
+
+    private static readonly Regex VerbatimStringLiteral = new("^@\"([^\"]|\"\")*\"$", RegexOptions.Compiled);
 }

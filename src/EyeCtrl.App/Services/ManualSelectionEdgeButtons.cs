@@ -61,8 +61,10 @@ internal static class ManualSelectionEdgeButtons
     /// The two targets as physical hit discs — the same anchor, vertical offsets and radii the bar
     /// builds its dwell targets from (<c>EdgeButtonBarViewModel.AddTarget</c>), resolved through
     /// <see cref="Definitions"/> so no geometry is copied by hand. The no-seat auto-close resolves
-    /// this ONCE per session and treats a sample on either disc as "still here": aiming at
-    /// Recapture or ✕ is not leaving the magnifier, even though the bar sits beyond rim + margin.
+    /// this ONCE per session and uses the Recapture entry to treat a sample on that disc as "still
+    /// here": aiming at Recapture is not leaving the magnifier, even though the bar sits beyond
+    /// rim + margin. The ✕ entry is carried for the geometry pin only — ✕ is deliberately not
+    /// exempt (review-02 R4).
     /// </summary>
     /// <param name="dwellMs">Carried into the definitions exactly as the bar was shown with it; the
     /// discs themselves do not depend on the dwell.</param>

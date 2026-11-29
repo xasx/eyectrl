@@ -3,7 +3,10 @@ namespace EyeCtrl.App.Tests.Services;
 using System.Linq;
 using CommunityToolkit.Mvvm.Messaging;
 using EyeCtrl.App.Services;
+using EyeCtrl.App.Services.Coordinators;
 using EyeCtrl.Core.Models;
+using EyeCtrl.Core.Services;
+using EyeCtrl.Core.Settings;
 using EyeCtrl.ViewModels;
 using EyeCtrl.ViewModels.Messages;
 using Xunit;
@@ -91,5 +94,56 @@ public class ManualSelectionEdgeButtonsTests
             .Single(d => d.Id == ManualSelectionEdgeButtons.RecaptureId).Activate(messenger);
 
         Check.That(recaptured).IsEqualTo(1);
+    }
+
+    /// <summary>
+    /// R3: <c>Targets</c> is the bar's geometry, not a second derivation. Build a REAL
+    /// <see cref="EdgeButtonBarViewModel"/> with the manual-selection definitions and anchor — the
+    /// same call <see cref="OverlayVmBindingCoordinator"/> makes — and require every
+    /// <c>Targets()</c> entry to equal the bar's drawn seed AND the detector's <c>DwellTarget</c>
+    /// (centre and radius) per id, at DPI 1.0 and 2.0. Mutants N2 (no VerticalOffset), N3 (X − 300),
+    /// N4 (radius × 2) and N5 (radius without the DPI conversion) each break one of these.
+    /// </summary>
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public void Targets_MatchTheBarsDrawnAndDwelledDiscs(double scale)
+    {
+        DpiHelper.Initialize(scale, scale);
+        try
+        {
+            var bar = new EdgeButtonBarViewModel(new EyeCtrlSettings(), new WeakReferenceMessenger());
+            var definitions = ManualSelectionEdgeButtons.Definitions(dwellMs: 600);
+            bar.ShowButtons(
+                definitions,
+                OverlayVmBindingCoordinator.ManualSelectionExitAnchorPhysical,
+                EdgeBarOwner.ManualSelection);
+
+            var targets = ManualSelectionEdgeButtons.Targets(dwellMs: 600);
+
+            Check.That(targets.Select(t => t.Id))
+                .ContainsExactly(definitions.Select(d => d.Id));
+
+            foreach (var definition in definitions)
+            {
+                var drawn = bar.SeedCenters[definition.Id];
+                var dwelled = bar.DetectorForTest.Targets.Single(t => t.Id == definition.Id);
+                var target = targets.Single(t => t.Id == definition.Id);
+
+                Check.WithCustomMessage(
+                        $"{definition.Id} centre must equal the bar's drawn seed at DPI {scale}.")
+                    .That(target.Center).IsEqualTo(drawn);
+                Check.WithCustomMessage(
+                        $"{definition.Id} radius must equal the dwell detector's at DPI {scale}.")
+                    .That(target.RadiusPhysical).IsEqualTo(dwelled.Radius);
+                Check.WithCustomMessage(
+                        $"{definition.Id} dwell target must be drawn at the bar's seed at DPI {scale}.")
+                    .That(dwelled.Center).IsEqualTo(drawn);
+            }
+        }
+        finally
+        {
+            DpiHelper.Initialize(1.0, 1.0);
+        }
     }
 }

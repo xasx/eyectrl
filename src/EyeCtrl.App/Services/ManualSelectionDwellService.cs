@@ -70,9 +70,10 @@ public class ManualSelectionDwellService : IDisposable
     private bool _noSeatCloseSent;
 
     // The magnifier's own right-edge discs (✕ and Recapture), resolved once per session from the
-    // same definitions the bar is shown with. A sample on either is "still here" for the no-seat
-    // close: the bar is beyond rim + margin, but aiming at it is not leaving the magnifier (an
-    // unseated Recapture must be able to complete).
+    // same definitions the bar is shown with. Only the RECAPTURE disc is exempt from the no-seat
+    // close: aiming at it must be able to complete. ✕ is deliberately NOT exempt — a gaze there
+    // ends in a close anyway through ✕'s own dwell, and exempting it would halve the rule's reach
+    // (the owner crosses ✕ on the way out; review-02 R4).
     private IReadOnlyList<(string Id, PhysicalPoint Center, double RadiusPhysical)> _magnifierEdgeTargets = [];
 
     /// <summary>
@@ -341,8 +342,8 @@ public class ManualSelectionDwellService : IDisposable
     /// that reaches the threshold closes the magnifier ONCE, through the same message the ✕ sends.
     /// The plain rim stays the bounds boundary (its reset is untouched); the margin only keeps a
     /// hover just past the rim — the user still aiming — from counting as leaving, and a sample on
-    /// the magnifier's own ✕/Recapture discs counts as still here too (see
-    /// <see cref="IsOverMagnifierEdgeButton"/>). A sample between the rim and the outer radius
+    /// the magnifier's own Recapture disc counts as still here too (see
+    /// <see cref="IsOverRecaptureDisc"/>). A sample between the rim and the outer radius
     /// clears the run. The run is kept on device timestamps; a gap-held sample is skipped before
     /// the bounds check, so it neither advances nor clears it.
     /// </summary>
@@ -357,10 +358,10 @@ public class ManualSelectionDwellService : IDisposable
             return;
         }
 
-        if (!IsBeyondNoSeatOuterRadius(pt) || IsOverMagnifierEdgeButton(pt))
+        if (!IsBeyondNoSeatOuterRadius(pt) || IsOverRecaptureDisc(pt))
         {
-            // Inside the margin, or on the magnifier's own ✕/Recapture discs: the excursion did not
-            // leave the magnifier. Aiming at Recapture must be able to complete.
+            // Inside the margin, or on the Recapture disc: the excursion did not leave the
+            // magnifier. Aiming at Recapture must be able to complete.
             _noSeatOutSince = null;
             return;
         }
@@ -404,15 +405,19 @@ public class ManualSelectionDwellService : IDisposable
     }
 
     /// <summary>
-    /// Whether the sample is on one of the magnifier's own right-edge discs (✕ or Recapture). They
-    /// live beyond rim + margin, but a gaze aimed at them has not left the magnifier — Recapture in
-    /// particular must be reachable in an unseated session. The discs are resolved once per session
-    /// from <see cref="ManualSelectionEdgeButtons.Targets"/>; no geometry is duplicated here.
+    /// Whether the sample is on the magnifier's RECAPTURE disc. It lives beyond rim + margin, but a
+    /// gaze aimed at it has not left the magnifier — Recapture must be reachable in an unseated
+    /// session. The ✕ disc is deliberately not exempt: a gaze there closes through its own dwell
+    /// either way, and exempting it would cut the rule's reach (review-02 R4). The discs are
+    /// resolved once per session from <see cref="ManualSelectionEdgeButtons.Targets"/>; no geometry
+    /// is duplicated here.
     /// </summary>
-    private bool IsOverMagnifierEdgeButton(PhysicalPoint gazePoint)
+    private bool IsOverRecaptureDisc(PhysicalPoint gazePoint)
     {
-        foreach (var (_, center, radiusPhysical) in _magnifierEdgeTargets)
+        foreach (var (id, center, radiusPhysical) in _magnifierEdgeTargets)
         {
+            if (id != ManualSelectionEdgeButtons.RecaptureId) continue;
+
             var dx = gazePoint.X - center.X;
             var dy = gazePoint.Y - center.Y;
             if (dx * dx + dy * dy <= radiusPhysical * radiusPhysical)

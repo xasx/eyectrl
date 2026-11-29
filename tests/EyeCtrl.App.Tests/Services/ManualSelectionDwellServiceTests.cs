@@ -1627,21 +1627,36 @@ public class ManualSelectionDwellServiceTests
         Check.WithCustomMessage(
                 "REVIEW PROBE: the first out sample after a recapture's grace must not close the magnifier.")
             .That(close.Count).IsEqualTo(0);
+
+        // R5 (the review probe's positive tail): the recapture RESETS the run; it must not disable
+        // the close (mutant N7). A fresh run from 1400 ms closes at 2400 ms.
+        for (var i = 29; i <= 47; i++)
+            SendGaze(new PhysicalPoint(1000, 500), i);
+        Check.WithCustomMessage("950 ms into the fresh run: still no close.")
+            .That(close.Count).IsEqualTo(0);
+
+        SendGaze(new PhysicalPoint(1000, 500), 48);         // 2400 ms: 1000 ms after the recapture's run start
+        Check.That(close.Count).IsEqualTo(1);
+        Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
     }
 
     /// <summary>F2 (a): an unseated session aiming at the Recapture disc — beyond rim + margin —
-    /// must never be auto-closed: the magnifier's own edge buttons count as "still here".</summary>
+    /// must never be auto-closed: that disc counts as "still here".
+    ///
+    /// R2: the session is placed 600 px to the left of the disc, NOT at a fixed screen point. The
+    /// CI runner is 1024x768, where a fixed (500,500) centre leaves the disc only 437.6 px away —
+    /// inside its own rim+margin setup check — so the screen must not decide the test.</summary>
     [Fact]
     public void RecaptureDisc_Unseated_ForTwiceTheThreshold_NeverCloses()
     {
-        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
-        var close = new CloseRecorder(_messenger);
         var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
             .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+        var centre = new PhysicalPoint(recapture.Center.X - 600, recapture.Center.Y);
+        StartSession(centre, centre);
+        var close = new CloseRecorder(_messenger);
 
-        // The disc is far beyond rim (400) + margin (40); the exemption is what keeps this quiet.
-        var dx = recapture.Center.X - 500;
-        var dy = recapture.Center.Y - 500;
+        var dx = recapture.Center.X - centre.X;
+        var dy = recapture.Center.Y - centre.Y;
         Check.WithCustomMessage("Setup: the Recapture disc must lie beyond rim + margin for this probe.")
             .That(Math.Sqrt(dx * dx + dy * dy)).IsStrictlyGreaterThan(440);
 
@@ -1652,54 +1667,108 @@ public class ManualSelectionDwellServiceTests
     }
 
     /// <summary>F2 (b): the disc clears the run, so leaving it starts a fresh threshold — the first
-    /// off-disc sample must not inherit the stay on the button.</summary>
+    /// off-disc sample must not inherit the stay on the button. R2: every point is relative to the
+    /// disc, so a 1024x768 CI runner exercises the same geometry.</summary>
     [Fact]
     public void LeavingTheRecaptureDisc_StartsAFreshThreshold()
     {
-        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
-        var close = new CloseRecorder(_messenger);
         var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
             .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+        var centre = new PhysicalPoint(recapture.Center.X - 600, recapture.Center.Y);
+        // 600 px to the LEFT of the centre: beyond rim + margin, and on the opposite side from the
+        // edge bar, so it is on no disc.
+        var elsewhere = new PhysicalPoint(centre.X - 600, centre.Y);
+        StartSession(centre, centre);
+        var close = new CloseRecorder(_messenger);
 
         for (var i = 0; i < 30; i++)
             SendGaze(recapture.Center, i);                  // 1.5 s on the disc, well past the threshold
 
-        // (0,500) is 500 px from the centre — beyond rim + margin, and far from the edge bar.
         for (var i = 30; i <= 49; i++)
-            SendGaze(new PhysicalPoint(0, 500), i);         // 1500–2450 ms: 950 ms after leaving
+            SendGaze(elsewhere, i);                         // 1500–2450 ms: 950 ms after leaving
         Check.WithCustomMessage("The stay on the disc must not carry into the run after it.")
             .That(close.Count).IsEqualTo(0);
 
-        SendGaze(new PhysicalPoint(0, 500), 50);            // 2500 ms: 1000 ms after leaving
+        SendGaze(elsewhere, 50);                            // 2500 ms: 1000 ms after leaving
+        Check.That(close.Count).IsEqualTo(1);
+        Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
+    }
+
+    /// <summary>F2 (c) / R4: the ✕ disc is NOT exempt. A gaze resting on it beyond rim + margin
+    /// still reaches the threshold and closes, because a gaze on ✕ ends in a close anyway and
+    /// exempting it would halve the rule's reach. The side-button dwell is set above T so the
+    /// no-seat rule — not ✕'s own dwell — is what this observes.</summary>
+    [Fact]
+    public void CloseDisc_Unseated_BeyondTheMargin_StillCloses()
+    {
+        _settings.Dwell.ManualSelectionSideButtonDwellMs = 2000;   // > T, so the rule is observed
+        var closeDisc = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
+            .Single(t => t.Id == ManualSelectionEdgeButtons.CloseId);
+        var centre = new PhysicalPoint(closeDisc.Center.X - 600, closeDisc.Center.Y);
+        StartSession(centre, centre);
+        var close = new CloseRecorder(_messenger);
+
+        for (var i = 0; i < 27; i++)
+            SendGaze(closeDisc.Center, i);                  // the run reaches T at index 26 (1300 ms)
+
         Check.That(close.Count).IsEqualTo(1);
         Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
     }
 
     /// <summary>F3: the torn-down guard on the POSTED close. Gaze arrives on another thread in
     /// production, so DispatchSafe posts; ending the session before the dispatcher runs the
-    /// continuation must suppress both the close and its diagnostic line.</summary>
+    /// continuation must suppress both the close and its diagnostic line.
+    ///
+    /// <para>
+    /// R1: the deciding sample must really arrive off the dispatcher thread. `Task.Run(...).GetResult()`
+    /// can inline the work onto the waiting thread (398/400 in review-02), which makes
+    /// `DispatchSafe` run the close inline before the session ends. A dedicated `Thread` cannot be
+    /// inlined, and the assertion inside it proves the path. The scenario is repeated 50 times in
+    /// one bounded loop: the inlining flake showed in ~1 of 4 runs, so a single pass proves little.
+    /// </para>
+    /// </summary>
     [Fact]
     public void PostedNoSeatClose_AfterTheSessionEnded_SendsNothing()
     {
         _settings.Diagnostics.LogRingEvents = true;
-        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
         var close = new CloseRecorder(_messenger);
+        const int repetitions = 50;
 
-        for (var i = 0; i < 26; i++)
-            SendGaze(new PhysicalPoint(1000, 500), i);      // 0–1250 ms: one sample short
+        for (var iteration = 0; iteration < repetitions; iteration++)
+        {
+            StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
 
-        // The deciding sample arrives off the dispatcher thread, as gaze does in the app, so the
-        // close is POSTED rather than run inline.
-        Task.Run(() => _messenger.Send(new GazeCursorMovedMessage(
-                new PhysicalPoint(1000, 500), 26 * TargetingSampleSpacingUs)))
-            .GetAwaiter().GetResult();
+            for (var i = 0; i < 26; i++)
+                SendGaze(new PhysicalPoint(1000, 500), i);  // 0–1250 ms: one sample short
 
-        // The session ends before the posted continuation runs.
-        _messenger.Send(new EndManualSelectionMessage());
-        PumpDispatcher();
+            // The deciding sample arrives on a dedicated thread, as gaze does in the app, so the
+            // close is POSTED rather than run inline.
+            var offThread = false;
+            var sender = new Thread(() =>
+            {
+                offThread = !_dispatcher.CheckAccess();
+                _messenger.Send(new GazeCursorMovedMessage(
+                    new PhysicalPoint(1000, 500), 26 * TargetingSampleSpacingUs));
+            });
+            sender.Start();
+            sender.Join();
 
-        Check.WithCustomMessage("A close posted before the session ended must not run after it.")
-            .That(close.Count).IsEqualTo(0);
+            Check.WithCustomMessage(
+                    $"Setup (iteration {iteration}): the deciding sample must arrive off the dispatcher thread.")
+                .That(offThread).IsTrue();
+
+            // The session ends before the posted continuation runs.
+            _messenger.Send(new EndManualSelectionMessage());
+            PumpDispatcher();
+
+            Check.WithCustomMessage(
+                    $"Iteration {iteration}: a close posted before the session ended must not run after it.")
+                .That(close.Count).IsEqualTo(0);
+
+            // Leave ManualSelectionActive so the next iteration starts from FreeLook.
+            _interactionManager.OnManualSelectionBack();
+        }
+
         Check.WithCustomMessage("A bailed close must not write its diagnostic line either.")
             .That(_log.MagnifierLines().Where(l => l.Contains("no-seat close", StringComparison.Ordinal)))
             .IsEmpty();

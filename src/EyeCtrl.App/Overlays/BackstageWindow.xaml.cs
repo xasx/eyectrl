@@ -367,11 +367,7 @@ public partial class BackstageWindow : OverlayWindow
         TitleText.Text = StringTable.Current.T("overlays.toolbar.backstage");
         SessionLabel.Text = StringTable.Current.T("overlays.backstage.session");
         _pausedBadge = BuildStatusBadge(StringTable.Current.T("overlays.backstage.status.paused"), accent: true);
-        // F1 for the paused badge too (round-2 finding): reserve its slot from the start; only the
-        // badge's Visibility toggles. `Collapsed` here would surrender the slot and shift every
-        // card/close hit rect when the owner opens Backstage while already paused.
-        _pausedBadge.Visibility = Visibility.Hidden;
-        PausedBadgeHost.Content = _pausedBadge;
+        PausedBadgeHost.Content = _pausedBadge;   // ApplyPausedBadge() below owns its initial Visibility.
 
         // F1: reserve the countdown slot BEFORE ShowSession's queued UpdatePositions. The host is
         // always laid out; the badge starts Hidden, and SetAutoCloseCountdown only switches its
@@ -653,9 +649,10 @@ public partial class BackstageWindow : OverlayWindow
         if (PausedBadgeHost.Content is null)
             PausedBadgeHost.Content = _pausedBadge;
 
-        // F1 for the paused badge: the HOST stays laid out (its slot was reserved in Configure);
-        // only the badge's Visibility changes. `Collapsed` here would shrink the header and move
-        // every card/close hit rect, which is the original defect.
+        // F1 for the paused badge: the HOST is always laid out (its XAML has no Visibility and is
+        // never collapsed); only the badge's Visibility changes. `Collapsed` on the badge here
+        // would shrink the header and move every card/close hit rect, which is the original defect.
+        // This method owns the initial state; Configure does not write this property.
         _pausedBadge.Visibility = _vm?.PausedIndicatorVisible == true
             ? Visibility.Visible
             : Visibility.Hidden;

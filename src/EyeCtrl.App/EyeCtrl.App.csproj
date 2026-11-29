@@ -108,6 +108,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <!-- Backstop for the BackstageModal classification ruling: an unclassified tenth enum member
+         must fail the build at IdFor, not merely warn. CS8524 (unnamed enum values) is not covered;
+         the Enum.GetValues ratchet remains the second line of defence for compile-clean members. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509</WarningsAsErrors>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>Assets\eyectrl.ico</ApplicationIcon>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

@@ -297,9 +297,12 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
     /// button and pushes each real centre through <see cref="UpdateModalChoiceCentre"/>.
     /// <para>
     /// Internal on purpose (the App is a friend): the only production caller is BackstageWindow's
-    /// enum-derived <c>OpenModal</c>. Keeping the string overload off the public surface stops a
-    /// direct literal call from bypassing the <c>BackstageModal</c> classification; the App path
-    /// derives the id with <c>IdFor</c>.
+    /// enum-derived <c>OpenModal</c>. This keeps the string overload off the public surface, so a
+    /// literal call from <b>outside the App assembly</b> is blocked. Inside the App it is still
+    /// reachable through <c>InternalsVisibleTo</c>, which is why
+    /// <c>TheOnlyProductionShowModalCallOutsideSettings_IsTheEnumDerivedBackstagePath</c> scans
+    /// every non-Settings App source for a second call site. The App path derives the id with
+    /// <c>IdFor</c>.
     /// </para>
     /// </summary>
     internal void ShowModal(string modalId)

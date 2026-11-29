@@ -218,11 +218,12 @@ public class BackstageWindowTests
 
     /// <summary>
     /// Round-2 finding: the paused badge has the same reserved-slot requirement as the countdown.
-    /// Driven through real IsPaused gaze samples. The SECOND call is the load-bearing one for the
+    /// Driven through real IsPaused gaze samples. The SECOND call is the geometry killer for the
     /// paused badge's hide branch — not the third, unlike the countdown's M1: this hide branch also
     /// runs while the window is configured (not paused), so the registered baseline is taken in the
     /// state the mutant collapses. The shift therefore appears when the badge becomes visible; the
-    /// third call checks the return to the reserved slot and passes under that mutant.
+    /// third call checks the return to the reserved slot and passes under that mutant. The same
+    /// branch's Visibility is independently pinned by PausedBadge_FollowsTheVmSampleState.
     /// </summary>
     [StaFact]
     public void PausedBadge_DoesNotMoveTheDrawnCardsOrCloseDisc_WhenItAppearsAndLeaves()
@@ -233,14 +234,17 @@ public class BackstageWindowTests
 
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
         h.Window.UpdateLayout();
-        // LOAD-BEARING — do not delete. This is the call that catches a one-word
-        // `Visibility.Hidden` -> `Visibility.Collapsed` tidy-up on the PAUSED badge's hide branch
-        // (`ApplyPausedBadge` when not paused). That branch already runs during Configure, so the
-        // registered targets in the first call are from the same collapsed state and it passes;
-        // the shift appears here when the badge becomes visible: P1 RED,
-        // `paused badge visible: backstage_quit drawn top 611 vs registered 559` = 52 DIP. The third
-        // call returns to the collapsed geometry the registered targets were taken from, so it
-        // passes under the mutant; deleting THIS call makes the paused-badge mutant GREEN (P1b).
+        // ONE OF TWO guards on the paused badge's HIDE branch. The other is
+        // PausedBadge_FollowsTheVmSampleState's `badge.Visibility == Hidden` (the state pin).
+        // THIS is the geometry killer, and the non-obvious one: the hide branch already runs during
+        // Configure, so the registered targets in the first call are from the same collapsed state
+        // the mutant creates and that call passes; the shift appears here when the badge becomes
+        // visible — P1 RED, `paused badge visible: backstage_quit drawn top 611px vs registered 559px`
+        // = 52px (physical pixels). The third call returns to the collapsed geometry the registered targets were
+        // taken from, so it passes under the mutant. Removing THIS call does NOT let the mutant
+        // ship silently: the state pin still reds (P1b RED ×1); it would leave a pure geometry
+        // shift unguarded. The state pin would miss a host/margin change that leaves the badge
+        // Hidden.
         AssertDrawnGeometryMatchesRegistered(h, "paused badge visible");
 
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 30_000) { IsPaused = false });
@@ -251,11 +255,6 @@ public class BackstageWindowTests
         AssertDrawnGeometryMatchesRegistered(h, "paused badge hidden again");
     }
 
-    /// <summary>
-    /// Wave D: the final-seconds notice is the production accent pill, rendering the ruled English
-    /// with its non-breaking space between the number and the unit, and it disappears at 0. The
-    /// German twin is measured by the German fit gate and resolved from the shipped file.
-    /// </summary>
     /// <summary>
     /// Today-only cross-check, NEVER the classifier: a declared confirmation carries at least two
     /// choices today (5 confirmations at 2–3), a notice exactly one (3 notices). The first
@@ -299,6 +298,11 @@ public class BackstageWindowTests
         h.Window.DismissModal();
     }
 
+    /// <summary>
+    /// Wave D: the final-seconds notice is the production accent pill, rendering the ruled English
+    /// with its non-breaking space between the number and the unit, and it disappears at 0. The
+    /// German twin is measured by the German fit gate and resolved from the shipped file.
+    /// </summary>
     [StaFact]
     public void AutoCloseCountdown_RendersTheRuledText_AndHidesAtZero()
     {
@@ -348,14 +352,16 @@ public class BackstageWindowTests
 
         h.Window.SetAutoCloseCountdown(0);
         h.Window.UpdateLayout();
-        // LOAD-BEARING — do not delete. This is the ONLY call that catches a one-word
-        // `Visibility.Hidden` -> `Visibility.Collapsed` tidy-up on the countdown's HIDE branch
-        // (`SetAutoCloseCountdown(0)`). The first two calls pass with that mutant because the
-        // reserved slot still works while the pill is showing; M1 (hide branch, one word) is RED
-        // only here, at `drawn top 487 vs registered 539` = 52 DIP of card offset (the badge
-        // collapses; its host margin remains). Removing this call makes the mutant GREEN (M1b)
-        // and lets `Collapsed`-on-hide ship silently. `Hidden` must stay on the hide branch
-        // specifically.
+        // ONE OF TWO guards on the countdown's HIDE branch. The other is
+        // AutoCloseCountdown_RendersTheRuledText_AndHidesAtZero's `badge.Visibility == Hidden`
+        // (the state pin). THIS call is the only one that catches a pure GEOMETRY regression: the
+        // state pin would still pass if the badge stayed Hidden while its host/margin/height
+        // changed, and this call would still pass if a `Collapsed` badge were laid out in a fixed
+        // slot. The first two calls here pass under the hide-branch mutant because the reserved
+        // slot still works while the pill is showing; M1 (hide branch, one word) is RED here at
+        // `drawn top 559px vs registered 611px` = 52px (physical pixels). Removing this call does
+        // NOT let `Collapsed`-on-hide ship silently: the state pin still reds (M1b RED ×1), but a pure
+        // geometry regression would then be unguarded. `Hidden` must stay on the hide branch.
         AssertDrawnGeometryMatchesRegistered(h, "pill hidden again");
     }
 
@@ -389,13 +395,13 @@ public class BackstageWindowTests
             var bottomRight = face.Root.PointToScreen(
                 new Point(face.Root.ActualWidth, face.Root.ActualHeight));
 
-            Check.WithCustomMessage($"{because}: {cardId} drawn left {topLeft.X:0.##} vs registered {bounds.X:0.##}")
+            Check.WithCustomMessage($"{because}: {cardId} drawn left {topLeft.X:0.##}px vs registered {bounds.X:0.##}px")
                 .That(topLeft.X).IsCloseTo(bounds.X, 1.0);
-            Check.WithCustomMessage($"{because}: {cardId} drawn top {topLeft.Y:0.##} vs registered {bounds.Y:0.##}")
+            Check.WithCustomMessage($"{because}: {cardId} drawn top {topLeft.Y:0.##}px vs registered {bounds.Y:0.##}px")
                 .That(topLeft.Y).IsCloseTo(bounds.Y, 1.0);
-            Check.WithCustomMessage($"{because}: {cardId} drawn width {bottomRight.X - topLeft.X:0.##} vs registered {bounds.Width:0.##}")
+            Check.WithCustomMessage($"{because}: {cardId} drawn width {bottomRight.X - topLeft.X:0.##}px vs registered {bounds.Width:0.##}px")
                 .That(bottomRight.X - topLeft.X).IsCloseTo(bounds.Width, 1.0);
-            Check.WithCustomMessage($"{because}: {cardId} drawn height {bottomRight.Y - topLeft.Y:0.##} vs registered {bounds.Height:0.##}")
+            Check.WithCustomMessage($"{because}: {cardId} drawn height {bottomRight.Y - topLeft.Y:0.##}px vs registered {bounds.Height:0.##}px")
                 .That(bottomRight.Y - topLeft.Y).IsCloseTo(bounds.Height, 1.0);
         }
 
@@ -404,9 +410,9 @@ public class BackstageWindowTests
             .Single(t => t.Id == BackstageViewModel.CloseTargetId);
         var drawnCentre = closeHost.PointToScreen(
             new Point(closeHost.ActualWidth / 2, closeHost.ActualHeight / 2));
-        Check.WithCustomMessage($"{because}: close disc drawn centre {drawnCentre.X:0.##},{drawnCentre.Y:0.##} vs registered {closeTarget.Center.X:0.##},{closeTarget.Center.Y:0.##}")
+        Check.WithCustomMessage($"{because}: close disc drawn centre {drawnCentre.X:0.##}px,{drawnCentre.Y:0.##}px vs registered {closeTarget.Center.X:0.##}px,{closeTarget.Center.Y:0.##}px")
             .That(drawnCentre.X).IsCloseTo(closeTarget.Center.X, 1.0);
-        Check.WithCustomMessage($"{because}: close disc drawn centre Y {drawnCentre.Y:0.##} vs registered {closeTarget.Center.Y:0.##}")
+        Check.WithCustomMessage($"{because}: close disc drawn centre Y {drawnCentre.Y:0.##}px vs registered {closeTarget.Center.Y:0.##}px")
             .That(drawnCentre.Y).IsCloseTo(closeTarget.Center.Y, 1.0);
     }
 

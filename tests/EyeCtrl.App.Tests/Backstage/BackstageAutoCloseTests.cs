@@ -571,20 +571,33 @@ public class BackstageAutoCloseTests
     }
 
     /// <summary>
-    /// Residual from the ruling: BackstageViewModel's string ShowModal is internal, and this is its
-    /// only production call site — the window's enum-derived OpenModal path. A future direct call
-    /// elsewhere would bypass the BackstageModal classification and inherit the safe notice default
-    /// invisibly to the enum ratchet; keep this pin tight if the call ever moves.
+    /// Residual from the ruling: BackstageViewModel's string ShowModal is internal, but
+    /// InternalsVisibleTo exposes it to the whole App — where a future Backstage modal would live —
+    /// so a call from any other App file could bypass the BackstageModal classification. This scans
+    /// every App source outside Views/Settings (whose ShowModal is a different view model) and
+    /// requires exactly one `.ShowModal(` call. It cannot prove semantic identity, but it closes the
+    /// file-local hole; the one call is the window's enum-derived OpenModal path.
     /// </summary>
     [Fact]
-    public void TheOnlyProductionBackstageShowModalCall_IsTheEnumDerivedOpenModalPath()
+    public void TheOnlyProductionShowModalCallOutsideSettings_IsTheEnumDerivedBackstagePath()
     {
-        var path = Path.Combine(
-            SourceScanner.RepoRoot().FullName,
-            "src", "EyeCtrl.App", "Overlays", "BackstageWindow.xaml.cs");
-        var source = File.ReadAllText(path);
-        Check.WithCustomMessage("BackstageWindow no longer has exactly one _vm.ShowModal call")
-            .That(Regex.Matches(source, @"_vm\.ShowModal\s*\(").Count).IsEqualTo(1);
+        var appRoot = Path.Combine(SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App");
+        var settingsPrefix = Path.Combine("Views", "Settings");
+        var calls = Directory.EnumerateFiles(appRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(path =>
+                !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(path => !Path.GetRelativePath(appRoot, path)
+                .StartsWith(settingsPrefix, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(path => Regex.Matches(
+                    SourceScanner.StripComments(File.ReadAllText(path)), @"\.ShowModal\s*\(")
+                .Cast<Match>()
+                .Select(_ => Path.GetRelativePath(appRoot, path)))
+            .ToList();
+
+        Check.WithCustomMessage(
+                $"a second production ShowModal call outside Views/Settings: {string.Join(", ", calls)}")
+            .That(calls).HasSize(1);
     }
 
     [StaFact]

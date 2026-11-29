@@ -1,10 +1,13 @@
 namespace EyeCtrl.App.Services.Coordinators;
 
 using System;
+using System.ComponentModel;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using EyeCtrl.App.Overlays;
 using EyeCtrl.App.Views;
 using EyeCtrl.Core;
+using EyeCtrl.Core.Diagnostics;
 using EyeCtrl.Core.Enums;
 using EyeCtrl.Core.Input;
 using EyeCtrl.Core.Localization;
@@ -37,6 +40,16 @@ using Serilog;
 /// modal owns the screen. Every path — card action, Esc, Close disc, window Closed, or an exception
 /// during the open — runs the same unwind, so a failed open cannot leave a half-held screen.
 /// </para>
+///
+/// <para>
+/// <b>Idle auto-close (Wave D).</b> After 60 s without dwell progress the menu closes itself
+/// through that same <see cref="CloseBackstage"/> unwind (never a parallel teardown), so the
+/// toolbar re-arms, the ring returns and every claim is released exactly as the Close disc does.
+/// The final 10 s of the same 60 s show a countdown; ANY partial dwell progress — a card, a modal
+/// choice or the Close disc — restarts the deadline and cancels the countdown. A confirmation
+/// modal suspends the deadline, and the uninstall hand-off's hide stops it with the presence poll;
+/// both resume with a fresh 60 s. Gaze on empty space is not progress and does not reset it.
+/// </para>
 /// </summary>
 internal sealed class BackstageUiCoordinator : CoordinatorBase
 {
@@ -53,6 +66,10 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     private ISetupGateways? _openGateways;
     private IUninstallHandoffPresenter? _uninstallHandoff;
     private IUninstallHandoffWatchFactory? _uninstallWatches;
+    private StrandingLedger? _ledger;
+    // Set when the owner acts on a Session card whose close arrives later, through OnDispose
+    // (Quit and Restart end the app from the confirmation modal). Carried, never inferred there.
+    private string? _pendingExitSource;
     // Ticket 04: the open window as the uninstall hand-off drives it, and whether THIS hand-off
     // hid it. The window is HIDDEN, never closed, so its layout and view model survive; the flag
     // is what makes the owner's manual reopen cancel the watch instead of showing a second time.
@@ -62,6 +79,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     private SupervisionPresenceRefresher? _presenceRefresher;
     private SupervisionPresenceRefresher? _lastPresenceRefresher;
     private Action? _presenceTick;
+    // Wave D: the idle deadline (headless policy) and the one 1 s DispatcherTimer that polls it.
+    // The window's clock rides the 2 s presence poll; a countdown needs whole seconds.
+    private BackstageIdleClose? _idleClose;
+    private DispatcherTimer? _idleTimer;
+    private DispatcherTimer? _lastIdleTimer;
     private readonly string? _assemblyVersion;
 
     private bool _open;
@@ -123,7 +145,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     private IUninstallHandoffPresenter UninstallHandoff =>
         _uninstallHandoff ??= new UninstallHandoffPresenter(
             HideBackstageForUninstallHandoff,
-            RestoreBackstageAfterUninstallHandoff,
+            (end, outcome) => RestoreBackstageAfterUninstallHandoff(end, outcome),
             _uninstallWatches ?? UninstallHandoffWatchFactory.CreateForProduction(),
             warn: line => Log.Warning("{UninstallHandoff}", line));
 
@@ -150,6 +172,23 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     internal void TickPresenceForTest() => _presenceTick?.Invoke();
 
     /// <summary>
+    /// Test seam: the wall clock the idle policy reads. Set it before <see cref="ShowBackstage"/>:
+    /// the policy captures the delegate at each open. Production is UTC.
+    /// </summary>
+    internal Func<DateTime> IdleClockForTest { get; set; } = static () => DateTime.UtcNow;
+
+    /// <summary>Test seam: one idle tick, exactly what the 1 s timer runs.</summary>
+    internal void TickIdleForTest() => OnIdleTick();
+
+    /// <summary>
+    /// Test seam: whether the idle timer is still running. The stopped instance kept by
+    /// <see cref="StopIdleClose"/> is read too, so a dropped <c>Stop()</c> cannot hide behind a
+    /// nulled field — the same shape as <see cref="PresenceRefresherRunningForTest"/>.
+    /// </summary>
+    internal bool IdleTimerRunningForTest =>
+        _idleTimer?.IsEnabled ?? _lastIdleTimer?.IsEnabled ?? false;
+
+    /// <summary>
     /// Test seam: constructs the window. A test supplies a factory that wraps the real window in
     /// <c>InvisibleTestWindow.Prepare</c>, so the coordinator's own lifecycle can be exercised
     /// without painting a fullscreen surface on the owner's display. Null = production.
@@ -160,17 +199,31 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     {
         var context = Context!;
         _viewModel = context.BackstageVM;
+        _ledger = context.Ledger;
         if (_viewModel is null)
         {
             // Production always supplies it (App resolves the DI singleton). A focused test context
             // may omit it; the coordinator then simply never opens rather than throwing at startup.
             Log.Warning("Backstage: no BackstageViewModel was supplied; the menu is disabled for this composition.");
         }
+        else
+        {
+            // Wave D: any target's bar beginning to fill resets the idle deadline, and a modal
+            // suspends it. The VM is the app-lifetime singleton, so these subscriptions live as
+            // long as the coordinator and are removed in OnDispose.
+            _viewModel.DwellProgress += OnDwellProgress;
+            _viewModel.PropertyChanged += OnBackstageViewModelPropertyChanged;
+        }
 
         context.Messenger.Register<BackstageUiCoordinator, BackstageRequestedMessage>(this, (_, _) =>
             context.Dispatcher.BeginInvoke(ShowBackstage));
         context.Messenger.Register<BackstageUiCoordinator, CloseBackstageMessage>(this, (_, _) =>
-            context.Dispatcher.BeginInvoke(CloseBackstage));
+            context.Dispatcher.BeginInvoke(() => CloseBackstage(StrandingLedger.BackstageSources.Message)));
+
+        // A Restart card that fails keeps the menu open, so its carried source must not survive
+        // to claim a later, unrelated teardown. RestartUnavailableMessage is the refusal ack.
+        context.Messenger.Register<BackstageUiCoordinator, RestartUnavailableMessage>(this, (_, _) =>
+            context.Dispatcher.BeginInvoke(() => _pendingExitSource = null));
 
         // The global Esc hatch is the only keyboard route that does not steal focus from the app
         // the owner was in. It arrives on a thread-pool thread; marshal before touching the UI.
@@ -180,7 +233,13 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     protected override void OnDispose()
     {
         if (_open)
-            UnwindOpening();
+            UnwindOpening(closeSource: _pendingExitSource ?? StrandingLedger.BackstageSources.Shutdown);
+
+        if (_viewModel is not null)
+        {
+            _viewModel.DwellProgress -= OnDwellProgress;
+            _viewModel.PropertyChanged -= OnBackstageViewModelPropertyChanged;
+        }
 
         // A watch still waiting when the App tears down must not keep a timer (or a Setup mutex
         // read) alive, and must never try to show a window whose owner is gone.
@@ -207,7 +266,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
             if (_window?.IsModalOpen == true)
                 _window.DismissModal();
             else
-                CloseBackstage();
+                CloseBackstage(StrandingLedger.BackstageSources.Esc);
         });
     }
 
@@ -222,7 +281,8 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         if (_handoffHidden)
         {
             _uninstallHandoff?.CancelWatch();
-            RestoreBackstageAfterUninstallHandoff(UninstallHandoffEnd.NotUninstalled, null);
+            RestoreBackstageAfterUninstallHandoff(
+                UninstallHandoffEnd.NotUninstalled, null, StrandingLedger.BackstageSources.OwnerReopen);
             return;
         }
 
@@ -262,8 +322,19 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
                 _viewModel,
                 BuildStatus,
                 () => _restartCoordinator?.ShouldOfferSupervisor() ?? false,
-                () => _shutdown?.Invoke(),
-                startSupervisor => _restartCoordinator?.HandleRestart(startSupervisor),
+                // Quit's close arrives through OnDispose (the confirm modal calls this action and
+                // the app shuts down with the menu still open), so the source is set HERE and
+                // carried there. Restart's does too on success; a refusal clears it.
+                () =>
+                {
+                    _pendingExitSource = StrandingLedger.BackstageSources.CardQuit;
+                    _shutdown?.Invoke();
+                },
+                startSupervisor =>
+                {
+                    _pendingExitSource = StrandingLedger.BackstageSources.CardRestart;
+                    _restartCoordinator?.HandleRestart(startSupervisor);
+                },
                 TargetLanguage,
                 _openGateways,
                 UninstallHandoff,
@@ -271,6 +342,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
 
             window.ShowBackstage();
             StartPresenceRefresh();
+            // BackstageRequestedMessage has exactly ONE sender today (the toolbar disc,
+            // ToolbarViewModel.cs). A second sender (tray, shortcut, caregiver tool) must carry
+            // its own source rather than inheriting `toolbar` here; the single-sender ratchet in
+            // StrandingLedgerWiringTests pins this assumption.
+            _ledger?.OnBackstageOpened(StrandingLedger.BackstageSources.Toolbar);
         }
         catch (Exception ex)
         {
@@ -281,22 +357,28 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         }
     }
 
-    /// <summary>Closes the menu and releases every claim. Safe to call twice.</summary>
-    internal void CloseBackstage()
+    /// <summary>
+    /// Closes the menu and releases every claim. Safe to call twice. <paramref name="source"/> is
+    /// the stranding ledger's closed id for the caller (disc, mouse, esc, altf4, card_quit,
+    /// card_restart, card_calibrate, handoff, auto_close, message, …); it is recorded only when a
+    /// window was actually open, so a hide-then-teardown path cannot write a second close.
+    /// </summary>
+    internal void CloseBackstage(string source = StrandingLedger.BackstageSources.Unknown)
     {
         if (!_open && _window is null)
             return;
 
-        UnwindOpening();
+        UnwindOpening(closeSource: source);
     }
 
-    private void OnDismissRequested() => CloseBackstage();
+    private void OnDismissRequested() =>
+        CloseBackstage(_viewModel?.CloseRequestSource ?? StrandingLedger.BackstageSources.Unknown);
 
     private void OnCalibrateRequested()
     {
         // Calibration owns its own fixation suppression and cursor-ring lifecycle. Close FIRST so
         // Backstage's teardown cannot collide with the calibration window's claims, then send.
-        CloseBackstage();
+        CloseBackstage(StrandingLedger.BackstageSources.CardCalibrate);
         Context?.Messenger.Send(new CalibrationRequestedMessage());
     }
 
@@ -309,10 +391,58 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         // already run its own OnClosed (notices unregistered, VM detached), so the unwind must not
         // call Hide/Close on it again — WPF refuses window operations after Closed.
         if (_open)
-            UnwindOpening(windowAlreadyClosed: true);
+            UnwindOpening(windowAlreadyClosed: true, closeSource: StrandingLedger.BackstageSources.AltF4);
     }
 
     private void OnSupervisionStateChanged() => _window?.RefreshStatus();
+
+    /// <summary>
+    /// Wave D: ANY partial dwell — a card, a modal choice or the Close disc — restarts the full
+    /// 60 s and drops the countdown immediately. The view model raises this only for positive
+    /// progress, so a gaze that merely rests on empty space cannot keep the menu alive forever.
+    /// </summary>
+    private void OnDwellProgress(string targetId, double progress)
+    {
+        if (progress <= 0)
+            return;
+
+        _idleClose?.NoteProgress();
+        _window?.SetAutoCloseCountdown(0);
+    }
+
+    /// <summary>
+    /// F2: only a CONFIRMATION suspends the deadline; a one-button notice does not. The
+    /// classification is read from the window's typed <see cref="BackstageWindow.BackstageModal"/>
+    /// state (the VM's <c>ModalId</c> is the enum-derived wire id); the window's modal member is
+    /// set before <c>ShowModal</c> raises the VM event. A confirmation dismissal grants a fresh
+    /// 60 s; a notice dismissal changes nothing (the deadline has been running throughout).
+    /// </summary>
+    private void OnBackstageViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(BackstageViewModel.IsModalOpen) or nameof(BackstageViewModel.ModalId)))
+            return;
+
+        // The menu is closed or its teardown has already stopped the policy: no deadline to touch.
+        // This is also what keeps the app-lifetime handler off the null-window path.
+        if (_idleClose is null)
+            return;
+
+        var confirmationOpen = _viewModel?.IsModalOpen == true
+            && _window?.IsConfirmationModalOpen == true;
+
+        if (confirmationOpen)
+        {
+            _idleClose.Suspend();
+            _window?.SetAutoCloseCountdown(0);
+        }
+        else if (_idleClose.IsSuspended)
+        {
+            // A confirmation was replaced by a notice, or dismissed: leave the suppression state
+            // with a fresh 60 s. A notice that merely opens or closes leaves IsSuspended false and
+            // must not reset the running deadline.
+            _idleClose.Resume();
+        }
+    }
 
     private BackstageStatusView BuildStatus()
     {
@@ -358,6 +488,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
 
         window.Hide();
         ReleaseBackstageClaims(context);
+        _ledger?.OnBackstageClosed(StrandingLedger.BackstageSources.Handoff);
 
         Log.Information("Backstage hidden for the uninstall hand-off");
         return true;
@@ -372,7 +503,8 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     /// already reopened Backstage (or after the window was closed) does nothing.
     /// </summary>
     internal void RestoreBackstageAfterUninstallHandoff(
-        UninstallHandoffEnd end, SetupOutcome? outcome = null)
+        UninstallHandoffEnd end, SetupOutcome? outcome = null,
+        string openSource = StrandingLedger.BackstageSources.HandoffRestore)
     {
         var context = Context;
         if (context is null) return;
@@ -436,6 +568,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         }
 
         StartPresenceRefresh();
+        _ledger?.OnBackstageOpened(openSource);
         Log.Information(
             "Backstage restored after the uninstall hand-off: {End} ({Outcome})", end, outcome);
     }
@@ -468,8 +601,9 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     /// <summary>
     /// Starts the menu's one 2 s presence refresh. The strip rebuilds only when the supervision
     /// service raises a real change, so it never flaps its pills; the clock rides the same tick
-    /// (a minute-resolution clock needs no second timer, and a second timer would be a second
-    /// thing to leak on teardown).
+    /// (a minute-resolution clock needs no second timer). Wave D adds one separate 1 s idle poll
+    /// because a whole-second countdown cannot ride the 2 s poll; <see cref="StartIdleClose"/> /
+    /// <see cref="StopIdleClose"/> own its lifetime on this same open/restore/hide lifecycle.
     /// </summary>
     private void StartPresenceRefresh()
     {
@@ -483,6 +617,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         _presenceRefresher.Start();
         if (_supervisionToggle is not null)
             _supervisionToggle.StateChanged += OnSupervisionStateChanged;
+
+        // Wave D rides the same open/restore lifecycle: one 1 s poll of the idle policy. Starting
+        // it here is what grants a fresh 60 s after the uninstall hand-off, exactly when the
+        // presence poll itself resumes.
+        StartIdleClose();
     }
 
     /// <summary>Stops the presence refresh, keeping the stopped instance observable to the test seam.</summary>
@@ -496,6 +635,77 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         _presenceRefresher?.Stop();
         _presenceRefresher = null;
         _presenceTick = null;
+
+        // The same hide/close/restore lifecycle: stopping the presence poll also stops the idle
+        // deadline, so the uninstall hand-off and every close path leave no timer ticking.
+        StopIdleClose();
+    }
+
+    /// <summary>
+    /// Creates and starts the one auto-close timer for this visit. The policy is re-created per
+    /// open/restore so the deadline always starts from the moment the menu is (again) on screen.
+    /// </summary>
+    private void StartIdleClose()
+    {
+        StopIdleClose();
+
+        _idleClose = new BackstageIdleClose(IdleClockForTest);
+        _idleClose.Restart();
+
+        var timer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        timer.Tick += OnIdleTimerTick;
+
+        // Keep the live instance for the stop seam; _idleTimer is the one that must be stopped.
+        _lastIdleTimer = timer;
+        _idleTimer = timer;
+        timer.Start();
+    }
+
+    /// <summary>
+    /// Stops the idle timer and drops the policy. Keeps the stopped timer observable so
+    /// <see cref="IdleTimerRunningForTest"/> can fail if a future edit misses <c>Stop()</c>.
+    /// </summary>
+    private void StopIdleClose()
+    {
+        _lastIdleTimer = _idleTimer;
+        if (_idleTimer is not null)
+        {
+            _idleTimer.Stop();
+            _idleTimer.Tick -= OnIdleTimerTick;
+        }
+
+        _idleTimer = null;
+        _idleClose = null;
+        _window?.SetAutoCloseCountdown(0);
+    }
+
+    private void OnIdleTimerTick(object? sender, EventArgs e) => OnIdleTick();
+
+    /// <summary>
+    /// The one decision point. No countdown while the policy is suspended; at the deadline it
+    /// closes through <see cref="CloseBackstage"/> — the Close disc's own path — so the shared
+    /// unwind and <see cref="ReleaseBackstageClaims"/> run unchanged.
+    /// </summary>
+    private void OnIdleTick()
+    {
+        var idle = _idleClose;
+        if (idle is null)
+            return;
+
+        var tick = idle.Tick();
+        if (tick.ShouldClose)
+        {
+            Log.Information(
+                "Backstage auto-closed after {Seconds}s without dwell progress",
+                (int)BackstageIdleClose.IdleTimeout.TotalSeconds);
+            CloseBackstage(StrandingLedger.BackstageSources.AutoClose);
+            return;
+        }
+
+        _window?.SetAutoCloseCountdown(tick.CountdownSeconds);
     }
 
     /// <summary>
@@ -520,11 +730,12 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     /// The one teardown, in the order the plan fixes. Idempotent; every step tolerates a claim it
     /// never took (release-without-claim is a no-op on all three).
     /// </summary>
-    private void UnwindOpening(bool windowAlreadyClosed = false)
+    private void UnwindOpening(bool windowAlreadyClosed = false, string? closeSource = null)
     {
         if (_unwinding)
             return;
 
+        var wasOpen = _open;
         _unwinding = true;
         try
         {
@@ -566,6 +777,17 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         {
             _open = false;
             _unwinding = false;
+            // A close that had no open behind it (a failed open unwinding) writes no close line:
+            // the ledger pairs the two, and a bare close would look like a visit that never began.
+            if (wasOpen && closeSource is not null)
+                _ledger?.OnBackstageClosed(closeSource);
+
+            // Review-backstage-02 F4: ANY close settles the carried exit. If the menu closed and
+            // the App is still running, the pending exit demonstrably did not happen — this covers
+            // HandleRestart's deliberately silent in-flight drop, a hung restart handshake, and
+            // Quit, none of which is guaranteed to send a refusal message. The teardown path has
+            // already read the carried source for its closeSource argument above.
+            _pendingExitSource = null;
         }
     }
 }

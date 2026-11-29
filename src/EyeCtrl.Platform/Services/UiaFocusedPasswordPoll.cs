@@ -5,9 +5,10 @@ using EyeCtrl.Core.Interfaces;
 
 /// <summary>
 /// D4's direct poll: <c>AutomationElement.FocusedElement.Current.IsPassword</c>, the same UI-Automation read
-/// the E1 mirror probe (<see cref="Win32KeyboardContextProbe"/>) makes. It is a second opinion for the day log
-/// only — <see cref="UiaSensitiveContextDetector"/> remains the verdict's sole owner, and nothing here writes
-/// it.
+/// the E1 mirror probe (<see cref="Win32KeyboardContextProbe"/>) makes. Since D3 its answer DECIDES the poll half
+/// of the keyboard's sensitive state (<c>KeyboardPollVerdict</c>): the event-driven
+/// <see cref="UiaSensitiveContextDetector"/> can only raise the combined state, it cannot clear what this poll
+/// found. The read itself is unchanged: off the UI thread, time-boxed by the caller, no new hook.
 /// <para>
 /// Own-process focus returns <c>null</c> (the flag of EyeCtrl's own overlay is not evidence about the target
 /// app), matching the mirror probe's own-UI guard. Exceptions are deliberately not caught: the caller time-boxes

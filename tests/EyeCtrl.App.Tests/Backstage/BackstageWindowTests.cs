@@ -20,6 +20,7 @@ using EyeCtrl.Core.Localization;
 using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Services;
 using EyeCtrl.Core.Settings;
+using EyeCtrl.Setup;
 using EyeCtrl.Tests.TestSupport;
 using EyeCtrl.ViewModels;
 using EyeCtrl.ViewModels.Messages;
@@ -50,7 +51,7 @@ public class BackstageWindowTests
         public bool OfferSupervisor { get; set; }
         public List<string> Calibrations { get; } = new();
 
-        public Harness(Func<DateTime>? clockNow = null)
+        public Harness(Func<DateTime>? clockNow = null, ISetupGateways? setupGateways = null)
         {
             WpfApplicationGate.EnsureApplicationWithTokens();
             ViewModel = new BackstageViewModel(Messenger, Settings);
@@ -67,7 +68,7 @@ public class BackstageWindowTests
                 () => Shutdowns.Add("shutdown"),
                 startSupervisor => Restarts.Add(startSupervisor),
                 () => RestartNotices.TargetLanguage(Settings.General.UiLanguage),
-                setupGateways: null,
+                setupGateways: setupGateways,
                 uninstallHandoff: null,
                 isPaused: () => false);
             Window.CalibrateRequested += () => Calibrations.Add("calibrate");
@@ -80,6 +81,28 @@ public class BackstageWindowTests
             Window.HideBackstage();
             ViewModel.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The install-row cards exist so the F1 pin covers all five cards, not only the session row:
+    /// the defect is the header's Auto row, so every card below it moves.
+    /// </summary>
+    private sealed class FakeGateways : ISetupGateways
+    {
+        public bool Installed => true;
+        public bool PreviousAvailable => true;
+        public string? PreviousVersion => "1.0.0";
+        public bool PolicyBlocks => false;
+        public SetupUpdateOffer? UpdateOffer => Offer;
+        public bool UpdateOfferPending => false;
+
+        public void BeginUpdateOfferProbe(Action whenDone) { }
+        public SetupHandoffStart StartUpdateHandoff(SetupUpdateOffer offer) => SetupHandoffStart.Failed;
+        public SetupHandoffStart StartRollbackHandoff() => SetupHandoffStart.Failed;
+        public SetupHandoffStart StartUninstallHandoff() => SetupHandoffStart.Failed;
+
+        private static readonly SetupUpdateOffer Offer =
+            new(@"C:\inbox\2.0.0", @"C:\inbox\2.0.0\EyeCtrl.Setup.exe", "2.0.0", "1.0.0");
     }
 
     [StaFact]
@@ -180,13 +203,217 @@ public class BackstageWindowTests
     {
         using var h = new Harness();
         var host = (ContentControl)h.Window.FindName("PausedBadgeHost");
-        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        var badge = (Border)host.Content;
+
+        // F1 for the paused badge: the host is a reserved slot, always laid out; the badge hides.
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
 
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
-        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Visible);
 
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 30_000) { IsPaused = false });
-        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
+    }
+
+    /// <summary>
+    /// Round-2 finding: the paused badge has the same reserved-slot requirement as the countdown.
+    /// Driven through real IsPaused gaze samples. The SECOND call is the geometry killer for the
+    /// paused badge's hide branch — not the third, unlike the countdown's M1: this hide branch also
+    /// runs while the window is configured (not paused), so the registered baseline is taken in the
+    /// state the mutant collapses. The shift therefore appears when the badge becomes visible; the
+    /// third call checks the return to the reserved slot and passes under that mutant. The same
+    /// branch's Visibility is independently pinned by PausedBadge_FollowsTheVmSampleState.
+    /// </summary>
+    [StaFact]
+    public void PausedBadge_DoesNotMoveTheDrawnCardsOrCloseDisc_WhenItAppearsAndLeaves()
+    {
+        using var h = new Harness(setupGateways: new FakeGateways());
+        h.Window.UpdatePositions();
+        AssertDrawnGeometryMatchesRegistered(h, "not paused (open)");
+
+        h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
+        h.Window.UpdateLayout();
+        // ONE OF TWO guards on the paused badge's HIDE branch. The other is
+        // PausedBadge_FollowsTheVmSampleState's `badge.Visibility == Hidden` (the state pin).
+        // THIS is the geometry killer, and the non-obvious one: the hide branch already runs during
+        // Configure, so the registered targets in the first call are from the same collapsed state
+        // the mutant creates and that call passes; the shift appears here when the badge becomes
+        // visible — P1 RED, `paused badge visible: backstage_quit drawn top 611px vs registered 559px`
+        // = 52px (physical pixels). The third call returns to the collapsed geometry the registered targets were
+        // taken from, so it passes under the mutant. Removing THIS call does NOT let the mutant
+        // ship silently: the state pin still reds (P1b RED ×1); it would leave a pure geometry
+        // shift unguarded. The state pin would miss a host/margin change that leaves the badge
+        // Hidden.
+        AssertDrawnGeometryMatchesRegistered(h, "paused badge visible");
+
+        h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 30_000) { IsPaused = false });
+        h.Window.UpdateLayout();
+        // The badge leaves again and the reserved slot should restore the original geometry. This
+        // checks that return path; it is not the hide-branch mutant killer above (see the comment on
+        // the "paused badge visible" call).
+        AssertDrawnGeometryMatchesRegistered(h, "paused badge hidden again");
+    }
+
+    /// <summary>
+    /// Today-only cross-check, NEVER the classifier: a declared confirmation carries at least two
+    /// choices today (5 confirmations at 2–3), a notice exactly one (3 notices). The first
+    /// legitimate two-button notice makes this fail CORRECTLY — add that modal to
+    /// <see cref="BackstageWindow.NoticeModalKinds"/>; do NOT flip its declaration to match the
+    /// count. The count is not the classification (a two-button failure notice is ordinary).
+    /// </summary>
+    [StaFact]
+    public void DeclaredConfirmationsCarryAtLeastTwoChoices_AndNoticesOne_Today()
+    {
+        using var h = new Harness(setupGateways: new FakeGateways());
+
+        void Confirm(string cardId)
+        {
+            h.ViewModel.ActivateForMouse(cardId);
+            Check.WithCustomMessage($"{cardId} is not a confirmation with at least two choices")
+                .That(h.Window.ModalChoiceIds.Count).IsStrictlyGreaterThan(1);
+            h.Window.DismissModal();
+        }
+
+        Confirm(BackstageViewModel.QuitCardId);
+        Confirm(BackstageViewModel.RestartCardId);
+        Confirm(BackstageViewModel.UpdateCardId);
+        Confirm(BackstageViewModel.RollbackCardId);
+        Confirm(BackstageViewModel.UninstallCardId);
+
+        h.Messenger.Send(new RestartInProgressMessage());
+        Check.WithCustomMessage("the restart-in-progress notice is not one choice")
+            .That(h.Window.ModalChoiceIds.Count).IsEqualTo(1);
+        h.Window.DismissModal();
+
+        h.Messenger.Send(new RestartUnavailableMessage("refused"));
+        Check.WithCustomMessage("the restart-refused notice is not one choice")
+            .That(h.Window.ModalChoiceIds.Count).IsEqualTo(1);
+        h.Window.DismissModal();
+
+        h.ViewModel.ActivateForMouse(BackstageViewModel.UpdateCardId);
+        h.ViewModel.ActivateForMouse(BackstageWindow.UpdateInstallChoiceId);
+        Check.WithCustomMessage("the install-failed notice is not one choice")
+            .That(h.Window.ModalChoiceIds.Count).IsEqualTo(1);
+        h.Window.DismissModal();
+    }
+
+    /// <summary>
+    /// Wave D: the final-seconds notice is the production accent pill, rendering the ruled English
+    /// with its non-breaking space between the number and the unit, and it disappears at 0. The
+    /// German twin is measured by the German fit gate and resolved from the shipped file.
+    /// </summary>
+    [StaFact]
+    public void AutoCloseCountdown_RendersTheRuledText_AndHidesAtZero()
+    {
+        using var h = new Harness();
+        var host = (ContentControl)h.Window.FindName("AutoCloseBadgeHost");
+        var badge = (Border)host.Content;
+
+        // F1: the host is a reserved slot, always laid out; the badge is what hides.
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsNull();
+
+        h.Window.SetAutoCloseCountdown(10);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(10);
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsEqualTo("Menu closes in 10\u00A0s");
+
+        h.Window.SetAutoCloseCountdown(9);
+        Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(9);
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsEqualTo("Menu closes in 9\u00A0s");
+
+        h.Window.SetAutoCloseCountdown(0);
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);   // the slot stays reserved
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
+        Check.That(h.Window.AutoCloseCountdownSecondsForTest).IsEqualTo(0);
+        // F3: the seam must not keep the last countdown text after a hide.
+        Check.That(h.Window.AutoCloseCountdownTextForTest).IsNull();
+    }
+
+    /// <summary>
+    /// Wave D F1: the countdown must cause no layout change at all. The pill is shown and hidden
+    /// with the window live, and every drawn card face is compared to its registered
+    /// <see cref="DwellTarget.Bounds"/> (and the close disc's drawn centre to its registered
+    /// centre) while visible and again after hiding. This is deliberately NOT a sample taken from
+    /// the registered centre: that made the first F1 guard vacuous.
+    /// </summary>
+    [StaFact]
+    public void AutoCloseCountdown_DoesNotMoveTheDrawnCardsOrCloseDisc_WhileVisibleOrHidden()
+    {
+        using var h = new Harness(setupGateways: new FakeGateways());
+        h.Window.UpdatePositions();
+        AssertDrawnGeometryMatchesRegistered(h, "pill hidden (open)");
+
+        h.Window.SetAutoCloseCountdown(10);
+        h.Window.UpdateLayout();
+        AssertDrawnGeometryMatchesRegistered(h, "pill visible");
+
+        h.Window.SetAutoCloseCountdown(0);
+        h.Window.UpdateLayout();
+        // ONE OF TWO guards on the countdown's HIDE branch. The other is
+        // AutoCloseCountdown_RendersTheRuledText_AndHidesAtZero's `badge.Visibility == Hidden`
+        // (the state pin). THIS call is the only one that catches a pure GEOMETRY regression: the
+        // state pin would still pass if the badge stayed Hidden while its host/margin/height
+        // changed, and this call would still pass if a `Collapsed` badge were laid out in a fixed
+        // slot. The first two calls here pass under the hide-branch mutant because the reserved
+        // slot still works while the pill is showing; M1 (hide branch, one word) is RED here at
+        // `drawn top 559px vs registered 611px` = 52px (physical pixels). Removing this call does
+        // NOT let `Collapsed`-on-hide ship silently: the state pin still reds (M1b RED ×1), but a pure
+        // geometry regression would then be unguarded. `Hidden` must stay on the hide branch.
+        AssertDrawnGeometryMatchesRegistered(h, "pill hidden again");
+    }
+
+    /// <summary>
+    /// Compares the DRAWN face with the REGISTERED hit geometry. The physical pixels match at 2.0;
+    /// the tolerance only absorbs WPF layout rounding, never a 72 px row shift.
+    /// </summary>
+    private static void AssertDrawnGeometryMatchesRegistered(Harness h, string because)
+    {
+        var cardIds = new[]
+        {
+            BackstageViewModel.QuitCardId,
+            BackstageViewModel.RestartCardId,
+            BackstageViewModel.CalibrateCardId,
+            BackstageViewModel.UpdateCardId,
+            BackstageViewModel.RollbackCardId,
+            BackstageViewModel.UninstallCardId,
+        };
+
+        foreach (var cardId in cardIds)
+        {
+            var face = h.Window.CardFace(cardId);
+            var target = h.ViewModel.DetectorForTest.Targets.SingleOrDefault(t => t.Id == cardId);
+            Check.WithCustomMessage($"{because}: {cardId} has no drawn face").That(face).IsNotNull();
+            Check.WithCustomMessage($"{because}: {cardId} is not registered").That(target).IsNotNull();
+            if (face is null || target is null)
+                continue;
+
+            var bounds = target.Bounds!.Value;
+            var topLeft = face.Root.PointToScreen(new Point(0, 0));
+            var bottomRight = face.Root.PointToScreen(
+                new Point(face.Root.ActualWidth, face.Root.ActualHeight));
+
+            Check.WithCustomMessage($"{because}: {cardId} drawn left {topLeft.X:0.##}px vs registered {bounds.X:0.##}px")
+                .That(topLeft.X).IsCloseTo(bounds.X, 1.0);
+            Check.WithCustomMessage($"{because}: {cardId} drawn top {topLeft.Y:0.##}px vs registered {bounds.Y:0.##}px")
+                .That(topLeft.Y).IsCloseTo(bounds.Y, 1.0);
+            Check.WithCustomMessage($"{because}: {cardId} drawn width {bottomRight.X - topLeft.X:0.##}px vs registered {bounds.Width:0.##}px")
+                .That(bottomRight.X - topLeft.X).IsCloseTo(bounds.Width, 1.0);
+            Check.WithCustomMessage($"{because}: {cardId} drawn height {bottomRight.Y - topLeft.Y:0.##}px vs registered {bounds.Height:0.##}px")
+                .That(bottomRight.Y - topLeft.Y).IsCloseTo(bounds.Height, 1.0);
+        }
+
+        var closeHost = (FrameworkElement)h.Window.FindName("CloseHost");
+        var closeTarget = h.ViewModel.DetectorForTest.Targets
+            .Single(t => t.Id == BackstageViewModel.CloseTargetId);
+        var drawnCentre = closeHost.PointToScreen(
+            new Point(closeHost.ActualWidth / 2, closeHost.ActualHeight / 2));
+        Check.WithCustomMessage($"{because}: close disc drawn centre {drawnCentre.X:0.##}px,{drawnCentre.Y:0.##}px vs registered {closeTarget.Center.X:0.##}px,{closeTarget.Center.Y:0.##}px")
+            .That(drawnCentre.X).IsCloseTo(closeTarget.Center.X, 1.0);
+        Check.WithCustomMessage($"{because}: close disc drawn centre Y {drawnCentre.Y:0.##}px vs registered {closeTarget.Center.Y:0.##}px")
+            .That(drawnCentre.Y).IsCloseTo(closeTarget.Center.Y, 1.0);
     }
 
     [StaFact]

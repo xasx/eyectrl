@@ -1,6 +1,7 @@
 namespace EyeCtrl.ViewModels.Messages;
 
 using EyeCtrl.Core.Calibration;
+using EyeCtrl.Core.Diagnostics;
 using EyeCtrl.Core.Keyboard;
 using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Processing;
@@ -104,7 +105,13 @@ public record EndManualSelectionMessage;
 /// </summary>
 public record ManualSelectionHiddenMessage;
 
-public record ManualSelectionCloseMessage;
+/// <summary>
+/// Asks the magnifier to close, exactly as its ✕ does (<see cref="EndManualSelectionMessage"/> is
+/// the presenter's teardown half). <paramref name="CloseReason"/> names the exit for the
+/// "Magnifier closed by …" line; null keeps the historical attribution to the ✕ (edge-close), so
+/// every existing sender is unchanged.
+/// </summary>
+public record ManualSelectionCloseMessage(string? CloseReason = null);
 
 public record ManualSelectionRecaptureMessage;
 
@@ -182,7 +189,12 @@ public record ToggleActionMenuModifierMessage(ModifierKey Modifier);
 /// </summary>
 public record ActionMenuDismissedMessage;
 
-public record PauseToggledMessage;
+/// <summary>
+/// Sent by a pause control to toggle <see cref="InteractionState.Paused"/>. <c>Source</c> is the
+/// closed id the stranding ledger records (toolbar, strip, tray, probe), so the log can answer how
+/// the owner left a pause; a producer that does not name one records <c>unknown</c>.
+/// </summary>
+public record PauseToggledMessage(string Source = StrandingLedger.PauseSources.Unknown);
 public record SelectionModeChangedMessage(SelectionMode Mode);
 public record KeyboardToggledMessage;
 

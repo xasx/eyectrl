@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using EyeCtrl.Core.Adaptation;
+using EyeCtrl.Core.Diagnostics;
 using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Processing;
 using EyeCtrl.Core.Services;
@@ -108,6 +109,18 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
     /// <summary>The Close disc fired (a pure dismissal; the VM hides itself immediately after).</summary>
     public event Action? CloseRequested;
 
+    /// <summary>
+    /// The source of the last <see cref="CloseRequested"/>: <see cref="StrandingLedger.BackstageSources.Disc"/>
+    /// for a gaze dwell on the round disc, <see cref="StrandingLedger.BackstageSources.Mouse"/> when
+    /// the request came through <see cref="ActivateForMouse"/> (a mouse click, or a caregiver's
+    /// click through TD Control). The coordinator logs it, so "how did the owner leave Backstage"
+    /// is answerable.
+    /// </summary>
+    public string CloseRequestSource { get; private set; } = StrandingLedger.BackstageSources.Disc;
+
+    /// <summary>True only for the synchronous <see cref="ActivateForMouse"/> call it wraps.</summary>
+    private bool _activationWasMouse;
+
     /// <summary>A modal choice fired. The modal's choices stay cleared until the coordinator calls
     /// <see cref="DismissModal"/> or <see cref="ShowModal"/> again.</summary>
     public event Action<string>? ModalChoiceActivated;
@@ -117,6 +130,15 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
 
     /// <summary>Modal choice dwell progress, 0..1.</summary>
     public event Action<string, double>? ModalProgress;
+
+    /// <summary>
+    /// Any registered target's dwell advanced past zero — a card, a modal choice or the Close disc.
+    /// The Wave D auto-close timer treats this as progress and restarts its 60 s deadline; a zero
+    /// report (the gaze leaving, a clear, a reset) is not progress and never raises it. Raising it
+    /// here, in the one progress router, is what covers every current and future target kind
+    /// without a per-control hook that could drift.
+    /// </summary>
+    public event Action<string, double>? DwellProgress;
 
     /// <summary>
     /// The one opt-in that matters for safety: Backstage stays dwellable while EyeCtrl is paused,
@@ -286,8 +308,17 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
     /// targets BEFORE the modal's own choices are registered, so a gaze resting on a card can never
     /// dwell through the modal. The View then calls <see cref="RegisterModalChoice"/> for each
     /// button and pushes each real centre through <see cref="UpdateModalChoiceCentre"/>.
+    /// <para>
+    /// Internal on purpose (the App is a friend): the only production caller is BackstageWindow's
+    /// enum-derived <c>OpenModal</c>. This keeps the string overload off the public surface, so a
+    /// literal call from <b>outside the App assembly</b> is blocked. Inside the App it is still
+    /// reachable through <c>InternalsVisibleTo</c>, which is why
+    /// <c>TheOnlyProductionShowModalCallOutsideSettings_IsTheEnumDerivedBackstagePath</c> scans
+    /// every non-Settings App source for a second call site. The App path derives the id with
+    /// <c>IdFor</c>.
+    /// </para>
     /// </summary>
-    public void ShowModal(string modalId)
+    internal void ShowModal(string modalId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modalId);
         ResetCardProgress();
@@ -389,7 +420,18 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
         ArgumentException.ThrowIfNullOrWhiteSpace(targetId);
         if (!IsVisible)
             return;
-        OnTargetActivated(targetId);
+
+        // The flag lives only for the synchronous activation it wraps, so a later gaze activation
+        // can never inherit it. The close branch below reads it before raising CloseRequested.
+        _activationWasMouse = true;
+        try
+        {
+            OnTargetActivated(targetId);
+        }
+        finally
+        {
+            _activationWasMouse = false;
+        }
     }
 
     /// <summary>
@@ -443,6 +485,9 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
 
         if (string.Equals(targetId, CloseTargetId, StringComparison.Ordinal))
         {
+            CloseRequestSource = _activationWasMouse
+                ? StrandingLedger.BackstageSources.Mouse
+                : StrandingLedger.BackstageSources.Disc;
             CloseRequested?.Invoke();
             HideOverlay();
             return;
@@ -462,13 +507,21 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
         if (string.Equals(targetId, CloseTargetId, StringComparison.Ordinal))
         {
             CloseDwellProgress = progress;
-            return;
+        }
+        else if (IsModalOpen)
+        {
+            ModalProgress?.Invoke(targetId, progress);
+        }
+        else
+        {
+            CardProgress?.Invoke(targetId, progress);
         }
 
-        if (IsModalOpen)
-            ModalProgress?.Invoke(targetId, progress);
-        else
-            CardProgress?.Invoke(targetId, progress);
+        // Wave D: positive progress means a bar has begun to fill. Zero is a leave/reset, not
+        // progress. Raised after the surface's own routing, so a progress handler that re-enters
+        // the view model cannot starve the visible bar update.
+        if (progress > 0)
+            DwellProgress?.Invoke(targetId, progress);
     }
 
     protected override void OnTargetPauseChanged(string targetId, bool paused)

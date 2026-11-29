@@ -465,9 +465,10 @@ internal sealed class KeyboardCoordinator : CoordinatorBase
     /// event. A show logs the foreground PROCESS name (never a title); a hide first starts the
     /// mirror check (which snapshots on this thread and never waits) and then logs its cause.
     /// <para>
-    /// Both moments also start D4's read-only sensitive check (<c>Sensitive check at show|hide: …</c>,
-    /// evidence beside the detector's verdict, never an input to it). It returns at once, so it can
-    /// delay neither the show nor the hide.
+    /// Both moments also start D4's sensitive check (<c>Sensitive check at show|hide: …</c>): one direct
+    /// <c>IsPassword</c> poll, logged beside the detector's verdict. Since D3 the poll's outcome DECIDES the poll
+    /// half of the keyboard's sensitive state (a timeout, busy slot or error fails closed). It returns at once, so
+    /// it can delay neither the show nor the hide.
     /// </para>
     /// </summary>
     internal static void RecordVisibilityE1(KeyboardViewModel? keyboard, bool visible, bool wasVisible,

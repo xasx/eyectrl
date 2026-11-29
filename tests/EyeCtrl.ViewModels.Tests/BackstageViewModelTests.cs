@@ -1,6 +1,7 @@
 namespace EyeCtrl.ViewModels.Tests;
 
 using CommunityToolkit.Mvvm.Messaging;
+using EyeCtrl.Core.Diagnostics;
 using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Settings;
 using EyeCtrl.ViewModels;
@@ -413,6 +414,35 @@ public class BackstageViewModelTests
     }
 
     [Fact]
+    public void CloseRequestSource_GazeDwellReportsDisc_AndMouseActivationReportsMouse()
+    {
+        var messenger = new WeakReferenceMessenger();
+        var settings = new EyeCtrlSettings();
+        using var vm = NewVm(messenger, settings);
+        ShowWithCardAndClose(vm);
+        Arm(messenger);
+
+        var sources = new List<string>();
+        vm.CloseRequested += () => sources.Add(vm.CloseRequestSource);
+
+        Dwell(messenger, CloseCentre, 30_000, 30_000 + CloseDwellUs(settings));
+        Check.That(sources).ContainsExactly(StrandingLedger.BackstageSources.Disc);
+
+        ShowWithCardAndClose(vm);
+        sources.Clear();
+        vm.ActivateForMouse(BackstageViewModel.CloseTargetId);
+        Check.That(sources).ContainsExactly(StrandingLedger.BackstageSources.Mouse);
+
+        // Review-01 X2: the mouse flag is per activation, not sticky. A mouse/TD-Control close
+        // followed by the owner's gaze close must report disc again.
+        ShowWithCardAndClose(vm);
+        Arm(messenger);
+        sources.Clear();
+        Dwell(messenger, CloseCentre, 1_500_000, 1_500_000 + CloseDwellUs(settings));
+        Check.That(sources).ContainsExactly(StrandingLedger.BackstageSources.Disc);
+    }
+
+    [Fact]
     public void CardAndModalDwell_AreTheTaskSwitcherMax_NotTheToolbarValue()
     {
         // Ticket 03: a Backstage card is Quit / Restart / Calibrate, so it follows the Task Switcher
@@ -597,5 +627,60 @@ public class BackstageViewModelTests
         vm.DismissModal();
         Check.That(vm.DetectorForTest.Targets.Select(t => t.Id))
             .ContainsExactly(BackstageViewModel.CloseTargetId);
+    }
+
+    /// <summary>
+    /// Wave D's progress signal: ANY target's bar beginning to fill raises
+    /// <see cref="BackstageViewModel.DwellProgress"/>, whatever kind of target it is. This is the
+    /// event the auto-close timer resets on, so the three target kinds the audit names — the
+    /// cards, the modal choices and the Close disc — are covered by one hook rather than three
+    /// that could drift. A zero-progress report (the gaze leaving a target, a reset) is not
+    /// progress and must not raise it.
+    /// </summary>
+    [Fact]
+    public void DwellProgress_FiresForPartialDwellOnCardsTheCloseDiscAndModalChoices_ButNotForZero()
+    {
+        var messenger = new WeakReferenceMessenger();
+        var settings = new EyeCtrlSettings();
+        // Grace off so leaving the target reports a real 0, not a paused frozen progress: the
+        // zero-is-not-progress pin is about the reset signal, not the pause cue.
+        settings.Dwell.DwellPauseGraceMs = 0;
+        using var vm = NewVm(messenger, settings);
+        ShowWithCardAndClose(vm);
+
+        var events = new List<(string Id, double Progress)>();
+        vm.DwellProgress += (id, progress) => events.Add((id, progress));
+
+        // A card, stopped well short of the shortest shipped dwell.
+        Arm(messenger);
+        Dwell(messenger, CardCentre, 30_000, 120_000);
+        Check.WithCustomMessage("a partially filled card raised no dwell progress")
+            .That(events.Any(e => e.Id == BackstageViewModel.QuitCardId
+                                  && e.Progress > 0 && e.Progress < 1)).IsTrue();
+
+        // The Close disc.
+        events.Clear();
+        Arm(messenger, 200_000);
+        Dwell(messenger, CloseCentre, 230_000, 320_000);
+        Check.WithCustomMessage("a partially filled Close disc raised no dwell progress")
+            .That(events.Any(e => e.Id == BackstageViewModel.CloseTargetId
+                                  && e.Progress > 0 && e.Progress < 1)).IsTrue();
+
+        // A modal choice, through the production rectangular registration.
+        events.Clear();
+        vm.ShowModal("quit");
+        vm.RegisterModalChoice("modal_cancel", 100, 50);
+        vm.UpdateModalChoiceRect("modal_cancel",
+            new PhysicalRect(ModalChoiceCentre.X - 100, ModalChoiceCentre.Y - 50, 200, 100));
+        Arm(messenger, 400_000);
+        Dwell(messenger, ModalChoiceCentre, 430_000, 520_000);
+        Check.WithCustomMessage("a partially filled modal choice raised no dwell progress")
+            .That(events.Any(e => e.Id == "modal_cancel" && e.Progress > 0 && e.Progress < 1)).IsTrue();
+
+        // Leaving the choice reports 0; zero is not progress.
+        events.Clear();
+        messenger.Send(new GazeCursorMovedMessage(Away, 600_000));
+        Check.WithCustomMessage("zero progress was reported as dwell progress")
+            .That(events).IsEmpty();
     }
 }

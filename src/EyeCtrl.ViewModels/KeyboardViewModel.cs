@@ -188,6 +188,8 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     private readonly IKeyboardContextProbe? _contextProbe;
     private readonly ISensitiveContextDetector? _sensitiveContext;
     private readonly KeyboardSensitiveCheck _sensitiveCheck;
+    private readonly KeyboardPollVerdict _pollVerdict = new();
+    private readonly ISensitiveContextDetector _combinedSensitive;
     private readonly Action _onEffectiveSettingsChanged;
 
     [ObservableProperty] private bool _isVisible;
@@ -227,6 +229,27 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     // recorder (in memory only too); this flag says whether a word is being typed at all.
     private bool _wordOpen;
     private string _wordText = "";
+
+    // D3: the open word was (partly) typed while the fail-closed predicate held - sensitive or unknown. The
+    // word is then never learned, even when a later poll clears the verdict before the commit.
+    private bool _wordTainted;
+
+    // D3: the same, captured at the commit (FinishWordE1) so the learn calls that follow it still see it.
+    private bool _commitTainted;
+
+    // D3: the poll the latest TEXT key started. A commit whose last key's poll has not landed yet cannot say
+    // which field the word went into, so it learns nothing.
+    private Task _lastKeyPoll = Task.CompletedTask;
+
+    // D3: whether the latest key handler was a text key, and what it typed. Lets the first key after a
+    // poll-driven verdict change put the key the poll was started for back into the fresh mirror.
+    private bool _lastHandlerWasTextKey;
+    private string _lastTextKeyOutput = "";
+
+    // D3: the generation the latest TEXT key's own poll was given. A verdict change re-seeds that key only when
+    // the poll that changed it is THIS one, never a show/hide/commit poll.
+    private int _lastKeyPollGeneration;
+    private bool _wasDetector;
 
     private const int RecentTextLimit = 100;
 
@@ -322,11 +345,13 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
         _effectiveSettings = effectiveSettings;
         _contextProbe = contextProbe;
         _sensitiveContext = sensitiveContext;
+        _combinedSensitive = new CombinedSensitiveContext(this);
         E1 = new KeyboardE1Recorder(logger) { IsSensitive = SensitiveNow };
-        _mirrorChecker = new KeyboardMirrorChecker(E1, contextProbe, sensitiveContext);
-        // D4 diagnostics: one read-only IsPassword poll beside the event-driven verdict at show/hide. It has
-        // no path back into the verdict — evidence only.
-        _sensitiveCheck = new KeyboardSensitiveCheck(logger, sensitivePoll);
+        _mirrorChecker = new KeyboardMirrorChecker(E1, contextProbe, _combinedSensitive);
+        // D3: the direct IsPassword poll (show/hide, and the start and commit of every typed word) DECIDES
+        // the poll half of the sensitive state; the UIA event path can only raise it (SensitiveNow ORs them).
+        // A timeout, busy slot or error is UNKNOWN and fails closed for learning, the bar and the LM prompt.
+        _sensitiveCheck = new KeyboardSensitiveCheck(logger, sensitivePoll, verdict: _pollVerdict);
         if (_effectiveSettings is not null)
         {
             _onEffectiveSettingsChanged = ApplyEffectiveKeyDwell;
@@ -343,14 +368,76 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     {
         E1 = recorder;
         E1.IsSensitive ??= SensitiveNow;
-        _mirrorChecker = new KeyboardMirrorChecker(recorder, _contextProbe, _sensitiveContext);
+        _mirrorChecker = new KeyboardMirrorChecker(recorder, _contextProbe, _combinedSensitive);
     }
 
     // Whether a password-like field has focus: E1 then logs nothing per key (see KeyboardE1Recorder).
-    private bool SensitiveNow() => _sensitiveContext?.IsSensitiveActive == true;
+    // D3: the event path may RAISE it, the poll's "sensitive" verdict raises it too and only a NEWER poll
+    // clears that half — so a late or wrong focus event can never clear what the poll found.
+    private bool SensitiveNow() =>
+        _sensitiveContext?.IsSensitiveActive == true || _pollVerdict.IsSensitive;
 
-    /// <summary>Whether a password-like field has focus right now (the window reads it to keep the bar empty).</summary>
+    /// <summary>
+    /// D3: the fail-closed predicate — a password field (either path) OR a poll that could not answer
+    /// (timeout, busy, error). Learning, the suggestion bar and the LM prompt use THIS; every other consumer
+    /// of the sensitive state (E1's per-key mute, the re-open guard, the session end) keeps
+    /// <see cref="SensitiveNow"/>. It never touches what is typed or sent.
+    /// </summary>
+    private bool LearningBlocked() => SensitiveNow() || _pollVerdict.IsUnknown;
+
+    /// <summary>Whether a password-like field has focus right now.</summary>
     internal bool IsSensitiveContext => SensitiveNow();
+
+    /// <summary>
+    /// D3: whether the bar must stay empty and show the lock sign — a password field OR an unknown poll.
+    /// Steady, never pickable.
+    /// </summary>
+    internal bool IsSuggestionsLocked => LearningBlocked();
+
+    /// <summary>The detector's verdict OR'd with the poll's, for consumers that take an <see cref="ISensitiveContextDetector"/>.</summary>
+    private sealed class CombinedSensitiveContext(KeyboardViewModel owner) : ISensitiveContextDetector
+    {
+        public bool IsSensitiveActive => owner.SensitiveNow();
+        public void Start() { }
+        public void Stop() { }
+        public void Dispose() { }
+    }
+
+    /// <summary>Test seam: the task of the poll the typing path started last (completes after its outcome is applied).</summary>
+    internal Task LastSensitivePoll { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// D3: starts one poll at a typing moment (<c>word</c>: a word was opened, <c>key</c>: any later text key,
+    /// <c>commit</c>: a word was finished). A gaze click into another field reaches no keyboard handler, so the
+    /// only way to notice a switch while a word is open is to ask again at every text key. Returns at once; the
+    /// UIA read runs on the thread pool under the 300 ms box and its outcome reaches
+    /// <see cref="SensitiveNow"/> / <see cref="LearningBlocked"/> only when it lands — typing never waits for
+    /// it, and an overlapping read is turned into <c>busy</c> by the check's own slot. No process lookup and
+    /// no counters here: this is on the typing path.
+    /// </summary>
+    private Task PollSensitiveAt(string at)
+    {
+        try
+        {
+            LastSensitivePoll = _sensitiveCheck.Begin(at, _sensitiveContext?.IsSensitiveActive == true, "-",
+                FocusEventCounts.Unknown);
+            return LastSensitivePoll;
+        }
+        catch (Exception)
+        {
+            // A poll that cannot start must never break typing.
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// D3: whether a word may be learned right now. All of: the fail-closed predicate does not hold, the word
+    /// was never typed under it (<see cref="_wordTainted"/> / <see cref="_commitTainted"/>), and the poll the last
+    /// text key started has landed (a commit that cannot yet say which field the word went into learns
+    /// nothing).
+    /// </summary>
+    private bool LearningAllowed() =>
+        !LearningBlocked() && !_wordTainted && !_commitTainted && _lastKeyPoll.IsCompleted;
 
     /// <summary>
     /// F16: characters typed for the open word (0 at a word boundary). The bar renders are stamped
@@ -397,12 +484,54 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// mirror image: the text typed in the previous field must not be there to be re-opened. So the
     /// session ends on ANY change of sensitivity, before the new input is handled.
     /// </summary>
-    internal void EndSessionOnSensitivityChange()
+    internal void EndSessionOnSensitivityChange(bool isHandler = true)
     {
-        var sensitive = SensitiveNow();
+        var detector = _sensitiveContext?.IsSensitiveActive == true;
+        var sensitive = detector || _pollVerdict.IsSensitive;
+        // D3: which key, if any, the poll that is about to change the verdict was started for. Taken before this
+        // call counts as a handler of its own (the window's per-sample render call is not a handler).
+        var lastKey = _lastHandlerWasTextKey ? _lastTextKeyOutput : null;
+        if (isHandler)
+            _lastHandlerWasTextKey = false;
+        if (isHandler)
+            _commitTainted = false;
+
         if (_wasSensitive != sensitive)
-            EndEditingSession();
+        {
+            // The detector half did not move, so the POLL did: it describes the field the last text key went
+            // into. That key belongs to the new field - the session before it does not.
+            var pollCaused = detector == _wasDetector;
+            EndEditingSession();   // also forgets the last text key, so a later change can never re-seed it
+            if (ShouldReseed(pollCaused, lastKey, _pollVerdict.Generation, _lastKeyPollGeneration))
+                ReseedFromLastTextKey(lastKey!);
+        }
         _wasSensitive = sensitive;
+        _wasDetector = detector;
+    }
+
+    /// <summary>
+    /// D3: whether the key typed last goes back into the fresh mirror after a verdict change. All of: the POLL half
+    /// moved (not the detector), a text key was the last handler, and the verdict that changed it is the one
+    /// <b>that key's own poll</b> decided (equal generations) - a show/hide/commit poll, or an older key's, describes
+    /// some other moment and must never put a character from another field into this mirror.
+    /// </summary>
+    internal static bool ShouldReseed(bool pollCaused, string? lastKey, int verdictGeneration, int keyPollGeneration) =>
+        pollCaused && !string.IsNullOrEmpty(lastKey) && verdictGeneration == keyPollGeneration;
+
+    /// <summary>
+    /// D3: after a poll-driven change of verdict the session was cut, but the key the poll was started for was
+    /// typed into the NEW field (the poll lands one key later by design). Put it back as the first character of a
+    /// fresh mirror, so the first letter is not dropped and a pick does not delete one character too few.
+    /// </summary>
+    private void ReseedFromLastTextKey(string key)
+    {
+        CurrentInput = key;
+        if (char.IsLetterOrDigit(key[0]))
+        {
+            _wordText = key;
+            _wordOpen = true;
+        }
+        _wordTainted = LearningBlocked();
     }
 
     /// <summary>
@@ -431,15 +560,24 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// event-driven verdict and the detector's LIVE focus-event counters
     /// (<c>Sensitive check at show|hide: event=… poll=… proc=… events=… password=… failures=… own=…</c>).
     /// The counters make "no events" and "every read throws" readable while EyeCtrl is still running.
-    /// Returns at once; the poll runs off the UI thread under a 300 ms box. <b>It never changes the verdict</b>
-    /// — evidence only.
+    /// Returns at once; the poll runs off the UI thread under a 300 ms box. Since D3 the poll's outcome DECIDES
+    /// the poll half of <see cref="SensitiveNow"/> (a password field raises it, a timeout / busy / error is
+    /// unknown and fails closed for learning, the bar and the LM prompt); the <c>event=</c> field of the line
+    /// stays the detector alone.
     /// </summary>
     public Task BeginSensitiveCheck(string at)
     {
+        // D3: a show/hide poll describes another moment than the last text key. Forget that key, so a verdict
+        // change this poll causes can never re-seed it into a new field's mirror.
+        _lastHandlerWasTextKey = false;
+        _lastTextKeyOutput = "";
         FocusEventCounts counts = _sensitiveContext is IFocusEventDiagnostics diagnostics
             ? diagnostics.GetFocusEventCounts()
             : FocusEventCounts.Unknown;
-        return _sensitiveCheck.Begin(at, SensitiveNow(), ForegroundProcessName(), counts);
+        // event= is the DETECTOR alone (as the typing polls pass it): the sitting reads "event=false poll=true" as
+        // "the event path missed it", which a combined value would hide.
+        return _sensitiveCheck.Begin(at, _sensitiveContext?.IsSensitiveActive == true, ForegroundProcessName(),
+            counts);
     }
 
     public void Configure(int keyDwellMs, int cooldownMs)
@@ -599,6 +737,11 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
         _e1LayoutToken++;
         _e1Restarts = 0;
         _e1Samples = 0;
+
+        // D3: a hide ends the interaction; the key typed before it is stale (and a verdict change by the
+        // show poll must never re-seed it into the next field's mirror).
+        _lastHandlerWasTextKey = false;   // D3: a hide ends the interaction; the key typed before it is stale
+        _lastTextKeyOutput = "";
 
         // The focus may have moved while the keyboard was away, and the singleton VM outlives the
         // hidden window: a mirror kept across the hide would let the next pick delete the wrong
@@ -1535,6 +1678,16 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
             var continuesWord = actualOutput.Length > 0
                 && (char.IsLetterOrDigit(actualOutput[0])
                     || (_wordOpen && IsWordInterior(actualOutput[0])));
+            // D3: sample the fail-closed predicate BEFORE polling (the busy path applies its verdict inline), then
+            // re-ask the field at EVERY text key (off-thread, never waits). A word typed while the predicate held
+            // is tainted for good.
+            var blockedAtTheKey = LearningBlocked();
+            _lastKeyPoll = PollSensitiveAt(continuesWord && !_wordOpen ? "word" : "key");
+            _lastKeyPollGeneration = _sensitiveCheck.LastGeneration;
+            if (continuesWord && !_wordOpen)
+                _wordTainted = blockedAtTheKey;
+            else if (blockedAtTheKey)
+                _wordTainted = true;
             if (continuesWord)
                 _wordText = _wordOpen ? _wordText + actualOutput : actualOutput;
             else
@@ -1548,6 +1701,11 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
             // An armed Ctrl+V pastes, Ctrl+Z undoes, Win+<key> does anything: the mirror no longer
             // describes the text under the caret.
             EndEditingSession();
+        }
+        if (!HasSystemModifiers)
+        {
+            _lastHandlerWasTextKey = true;
+            _lastTextKeyOutput = actualOutput;
         }
         Messenger.Send(new KeyActivatedMessage(actualOutput, ModifiersSnapshot));
         ClearOneShotModifiers();
@@ -1671,6 +1829,13 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
             E1.ClearWordTracking();
             return;
         }
+        // D3: the learn calls that follow see the taint of the word that just ended; the commit poll below is for
+        // the NEXT word and can never vouch for this one.
+        _commitTainted = _wordTainted;
+        _wordTainted = false;
+        // A key poll still in flight already describes the field, and a second read would only turn into busy.
+        if (_lastKeyPoll.IsCompleted)
+            _ = PollSensitiveAt("commit");
         var finalWord = pick ? pickedWord : TrimWordBoundaries(_wordText);
         _wordOpen = false;
         _wordText = "";
@@ -1724,6 +1889,9 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
         _reopenedUnmodified = false;
         _wordOpen = false;
         _wordText = "";
+        _wordTainted = false;
+        _lastHandlerWasTextKey = false;   // D3: the key typed before a session end belongs to the old session
+        _lastTextKeyOutput = "";
         E1.ClearWordTracking();   // F16: the open word is abandoned, never finished
         E1.ClearTaint();   // E1 only: the mirror no longer holds anything a password could have left
     }
@@ -1830,7 +1998,7 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// </summary>
     private void LearnPair(string? previousWord, string word)
     {
-        if (SensitiveNow()) return;   // never learn from a password field
+        if (!LearningAllowed()) return;   // never learn from a password field, an unknown poll or an unvouched word
         if (previousWord is null || BigramModel.NormalizeWord(previousWord) is null) return;
         if (BigramModel.NormalizeWord(word) is null) return;
         if (EndsWithSentencePunctuation(previousWord)) return;
@@ -1886,7 +2054,7 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// </summary>
     private string? LearnCommittedWord(string rawWord)
     {
-        if (SensitiveNow()) return null;   // never learn from a password field
+        if (!LearningAllowed()) return null;   // never learn from a password field, an unknown poll or an unvouched word
         if (TrimLearnedWord(rawWord) is not { } word) return null;
         _orchestrator?.LearnWord(word);
         return word;
@@ -1898,7 +2066,7 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// </summary>
     private void LearnCommittedSequence(IReadOnlyList<string> rawWords)
     {
-        if (SensitiveNow()) return;   // never learn from a password field
+        if (!LearningAllowed()) return;   // never learn from a password field, an unknown poll or an unvouched word
         var learnedWords = new List<string>(rawWords.Count);
         foreach (var rawWord in rawWords)
             if (TrimLearnedWord(rawWord) is { } word)
@@ -2433,13 +2601,13 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     /// </summary>
     public List<PredictionResult> GetSuggestionsWithContext()
     {
-        EndSessionOnSensitivityChange();
+        EndSessionOnSensitivityChange(isHandler: false);   // a render, not a key handler
         if (_orchestrator == null) return new List<PredictionResult>();
 
         // The bar stays EMPTY in a password field and no dictionary, bigram or LM query is made with
         // what is typed there: completions of a password's prefix would be shown on screen and fed
-        // to the language model's prompt.
-        if (SensitiveNow())
+        // to the language model's prompt. D3: an UNKNOWN poll (timeout, busy, error) fails closed here too.
+        if (LearningBlocked())
         {
             _orchestrator.ClearNextWord();
             return new List<PredictionResult>();
@@ -2474,9 +2642,9 @@ public partial class KeyboardViewModel : MessengerViewModelBase,
     {
         if (_orchestrator == null) return null;
 
-        if (SensitiveNow())
+        if (LearningBlocked())
         {
-            // No next word may arrive for a password field, and the pending request is dropped.
+            // No next word may arrive for a password field (or an unknown poll), and the pending request is dropped.
             _orchestrator.ClearNextWord();
             return null;
         }

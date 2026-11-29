@@ -701,7 +701,7 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
             Log.Information(
                 "Backstage auto-closed after {Seconds}s without dwell progress",
                 (int)BackstageIdleClose.IdleTimeout.TotalSeconds);
-            CloseBackstage();
+            CloseBackstage(StrandingLedger.BackstageSources.AutoClose);
             return;
         }
 

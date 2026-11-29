@@ -13,6 +13,7 @@ using EyeCtrl.App.Services.Coordinators;
 using EyeCtrl.App.Tests.Fixtures;
 using EyeCtrl.App.Tests.Services;
 using EyeCtrl.Core;
+using EyeCtrl.Core.Diagnostics;
 using EyeCtrl.Core.Enums;
 using EyeCtrl.Core.Interfaces;
 using EyeCtrl.Core.Models;
@@ -20,6 +21,7 @@ using EyeCtrl.Core.Processing;
 using EyeCtrl.Core.Services;
 using EyeCtrl.Core.Settings;
 using EyeCtrl.Setup;
+using EyeCtrl.Tests.TestSupport;
 using EyeCtrl.ViewModels;
 using EyeCtrl.ViewModels.Messages;
 
@@ -122,6 +124,8 @@ public class BackstageAutoCloseTests
         public BackstageUiCoordinator Coordinator { get; }
         public QuickActionsCoordinator QuickActions { get; }
         public ToolbarLifecycleCoordinator Toolbar { get; }
+        public StrandingLedger Ledger { get; }
+        public List<string> Lines { get; } = new();
 
         /// <summary>The fake wall clock the idle policy reads (the timer itself is driven by ticks).</summary>
         public DateTime Now { get; set; } = new(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
@@ -145,6 +149,13 @@ public class BackstageAutoCloseTests
             Gaze = new GazeEngine(
                 new TestFakes.FakeGazeProvider(), new TestFakes.FakeInputSimulator(), Settings);
 
+            var ledgerDir = TempTestDirectory.Create("backstage-auto-close-strand");
+            Ledger = new StrandingLedger(
+                StrandingLedger.SessionMarkerPath(ledgerDir),
+                StrandingLedger.RefusedLaunchesPath(ledgerDir),
+                Lines.Add,
+                () => Now);
+
             var overlayManager = TestFakes.MakeOverlayManager(
                 cursorCircle: Cursor,
                 toolbar: ToolbarOverlay,
@@ -166,6 +177,7 @@ public class BackstageAutoCloseTests
                 Settings = Settings,
                 Dispatcher = Dispatcher.CurrentDispatcher,
                 EscapeHatch = Escape,
+                Ledger = Ledger,
             };
 
             QuickActions = new QuickActionsCoordinator(Modal);
@@ -219,6 +231,7 @@ public class BackstageAutoCloseTests
             KeyboardVm.Dispose();
             ActionMenuVm.Dispose();
             CursorVm.Dispose();
+            Ledger.Dispose();
         }
     }
 
@@ -285,6 +298,31 @@ public class BackstageAutoCloseTests
         h.TickIdle();
 
         AssertAllClaimsReleased(h, "the auto-close at 60 s");
+    }
+
+    /// <summary>
+    /// The FIRE path must name its source, not fall through to Unknown: a close recorded as
+    /// `unknown` is the silent miscount the ledger exists to prevent. D1's source test calls
+    /// CloseBackstage directly; this one fires the real 60 s deadline through OnIdleTick.
+    /// </summary>
+    [StaFact]
+    public void AutoClose_RecordsItsOwnSourceInTheStrandingLedger()
+    {
+        using var h = new Harness();
+        h.Show();
+
+        h.Advance(TimeSpan.FromSeconds(60));
+        h.TickIdle();
+
+        Check.WithCustomMessage("the deadline did not close the menu")
+            .That(h.Coordinator.IsOpen).IsFalse();
+        Check.WithCustomMessage("the auto-close did not reach the ledger as auto_close")
+            .That(h.Lines).HasElementThatMatches(line =>
+                line.Contains("backstage_close src=auto_close", StringComparison.Ordinal));
+
+        h.Ledger.EndSession();
+        Check.WithCustomMessage("the auto-close summary key is not bs_auto_close")
+            .That(h.Lines[^1]).Contains("bs_auto_close=1");
     }
 
     [StaFact]

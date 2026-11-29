@@ -15,9 +15,9 @@ using Xunit;
 /// Why synthetic: the owner's logs (<c>eyectrl-20261112</c> … <c>-21</c>, 18.-21.11 in the ticket)
 /// hold ONE line per run start and per reset, with the raw y of the reset sample — not the gaze
 /// stream — so the attempts cannot be replayed sample by sample. What the logs do give is the shape
-/// to calibrate against: 93 logged resets, 79 of them with the reset sample between the summon
-/// threshold and 13 px on screen (the gaze hovering AT the threshold), 7 a real look away (43 px or
-/// more on screen, up to 1617). The model is therefore a gaze that rests at a mean depth with
+/// to calibrate against: 93 logged resets, 86 of them with the reset sample still off-screen (80)
+/// or within 13 px of the edge (6) — the gaze hovering AT the threshold — and 7 a real look away
+/// (43 px or more on screen, up to 1617). The model is therefore a gaze that rests at a mean depth with
 /// tracker noise, 33 Hz (the log's 30 ms cadence), for a one-second attempt.
 /// </para>
 /// </summary>

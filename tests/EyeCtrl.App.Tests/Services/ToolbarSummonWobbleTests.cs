@@ -1,6 +1,8 @@
 namespace EyeCtrl.App.Tests.Services;
 
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using EyeCtrl.App.Services;
 using EyeCtrl.Core.Models;
 using NFluent;
@@ -210,6 +212,49 @@ public class ToolbarSummonWobbleTests
         for (long t = 5_200_000; t <= 8_100_000; t += 100_000)
             sut.Feed(At(500), t);
         Check.That(vis.HideCalls).IsEqualTo(1);
+    }
+
+    // ── (c) the wiring, pinned at the source ──
+    //
+    // SetupToolbarAutoHide needs the live window and geometry, so no headless test reaches it (the
+    // same reason ProbeGateWiring_IsPinnedAtTheSource exists). Comment-stripped, whitespace-collapsed
+    // source, the same discipline.
+
+    private static string Source(params string[] path) =>
+        Regex.Replace(
+            SourceScanner.StripComments(File.ReadAllText(Path.Combine(
+                new[] { SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App" }.Concat(path).ToArray()))),
+            @"\s+", string.Empty);
+
+    [Fact]
+    public void TheThreeTimings_AreWiredFromSettings_NotLiterals()
+    {
+        // Mutation: put a literal back (hideDelayMs: 5000 / summonDelayMs: 400 / offScreenMarginPx: 50)
+        // → RED.
+        var source = Source("Services", "Coordinators", "ToolbarLifecycleCoordinator.cs");
+
+        Check.That(source.Contains("hideDelayMs:Context.Settings.Dwell.ToolbarAutoHideMs,")).IsTrue();
+        Check.That(source.Contains("summonDelayMs:Context.Settings.Dwell.ToolbarSummonDwellMs,")).IsTrue();
+        Check.That(source.Contains("offScreenMarginPx:Context.Settings.Dwell.ToolbarSummonDepthPx,")).IsTrue();
+    }
+
+    [Fact]
+    public void TheTimings_AreAppliedLive_WhenSettingsChange()
+    {
+        // Mutation: drop the UpdateTimings call from OnSettingsChanged → RED.
+        var source = Source("Services", "Coordinators", "SettingsUiCoordinator.cs");
+
+        Check.That(source.Contains("_toolbar.UpdateTimings(s.Dwell);")).IsTrue();
+    }
+
+    [Fact]
+    public void TheCoordinator_ForwardsAllThreeTimings_ToTheController()
+    {
+        // Mutation: swap two arguments / drop one in the coordinator's forward → RED.
+        var source = Source("Services", "Coordinators", "ToolbarLifecycleCoordinator.cs");
+
+        Check.That(source.Contains(
+            "_autoHide?.UpdateTimings(dwell.ToolbarAutoHideMs,dwell.ToolbarSummonDwellMs,dwell.ToolbarSummonDepthPx);")).IsTrue();
     }
 
     // ── (a) the cue ──

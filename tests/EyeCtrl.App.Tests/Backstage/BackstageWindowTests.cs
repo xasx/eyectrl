@@ -203,13 +203,52 @@ public class BackstageWindowTests
     {
         using var h = new Harness();
         var host = (ContentControl)h.Window.FindName("PausedBadgeHost");
-        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        var badge = (Border)host.Content;
+
+        // F1 for the paused badge: the host is a reserved slot, always laid out; the badge hides.
+        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
 
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
-        Check.That(host.Visibility).IsEqualTo(Visibility.Visible);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Visible);
 
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 30_000) { IsPaused = false });
-        Check.That(host.Visibility).IsEqualTo(Visibility.Collapsed);
+        Check.That(badge.Visibility).IsEqualTo(Visibility.Hidden);
+    }
+
+    /// <summary>
+    /// Round-2 finding: the paused badge has the same reserved-slot requirement as the countdown.
+    /// Driven through real IsPaused gaze samples. The SECOND call is the load-bearing one for the
+    /// paused badge's hide branch — not the third, unlike the countdown's M1: this hide branch also
+    /// runs while the window is configured (not paused), so the registered baseline is taken in the
+    /// state the mutant collapses. The shift therefore appears when the badge becomes visible; the
+    /// third call checks the return to the reserved slot and passes under that mutant.
+    /// </summary>
+    [StaFact]
+    public void PausedBadge_DoesNotMoveTheDrawnCardsOrCloseDisc_WhenItAppearsAndLeaves()
+    {
+        using var h = new Harness(setupGateways: new FakeGateways());
+        h.Window.UpdatePositions();
+        AssertDrawnGeometryMatchesRegistered(h, "not paused (open)");
+
+        h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
+        h.Window.UpdateLayout();
+        // LOAD-BEARING — do not delete. This is the call that catches a one-word
+        // `Visibility.Hidden` -> `Visibility.Collapsed` tidy-up on the PAUSED badge's hide branch
+        // (`ApplyPausedBadge` when not paused). That branch already runs during Configure, so the
+        // registered targets in the first call are from the same collapsed state and it passes;
+        // the shift appears here when the badge becomes visible: P1 RED,
+        // `paused badge visible: backstage_quit drawn top 611 vs registered 559` = 52 DIP. The third
+        // call returns to the collapsed geometry the registered targets were taken from, so it
+        // passes under the mutant; deleting THIS call makes the paused-badge mutant GREEN (P1b).
+        AssertDrawnGeometryMatchesRegistered(h, "paused badge visible");
+
+        h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 30_000) { IsPaused = false });
+        h.Window.UpdateLayout();
+        // The badge leaves again and the reserved slot should restore the original geometry. This
+        // checks that return path; it is not the hide-branch mutant killer above (see the comment on
+        // the "paused badge visible" call).
+        AssertDrawnGeometryMatchesRegistered(h, "paused badge hidden again");
     }
 
     /// <summary>
@@ -217,6 +256,49 @@ public class BackstageWindowTests
     /// with its non-breaking space between the number and the unit, and it disappears at 0. The
     /// German twin is measured by the German fit gate and resolved from the shipped file.
     /// </summary>
+    /// <summary>
+    /// Today-only cross-check, NEVER the classifier: a declared confirmation carries at least two
+    /// choices today (5 confirmations at 2–3), a notice exactly one (3 notices). The first
+    /// legitimate two-button notice makes this fail CORRECTLY — add that modal to
+    /// <see cref="BackstageWindow.NoticeModalKinds"/>; do NOT flip its declaration to match the
+    /// count. The count is not the classification (a two-button failure notice is ordinary).
+    /// </summary>
+    [StaFact]
+    public void DeclaredConfirmationsCarryAtLeastTwoChoices_AndNoticesOne_Today()
+    {
+        using var h = new Harness(setupGateways: new FakeGateways());
+
+        void Confirm(string cardId)
+        {
+            h.ViewModel.ActivateForMouse(cardId);
+            Check.WithCustomMessage($"{cardId} is not a confirmation with at least two choices")
+                .That(h.Window.ModalChoiceIds.Count).IsStrictlyGreaterThan(1);
+            h.Window.DismissModal();
+        }
+
+        Confirm(BackstageViewModel.QuitCardId);
+        Confirm(BackstageViewModel.RestartCardId);
+        Confirm(BackstageViewModel.UpdateCardId);
+        Confirm(BackstageViewModel.RollbackCardId);
+        Confirm(BackstageViewModel.UninstallCardId);
+
+        h.Messenger.Send(new RestartInProgressMessage());
+        Check.WithCustomMessage("the restart-in-progress notice is not one choice")
+            .That(h.Window.ModalChoiceIds.Count).IsEqualTo(1);
+        h.Window.DismissModal();
+
+        h.Messenger.Send(new RestartUnavailableMessage("refused"));
+        Check.WithCustomMessage("the restart-refused notice is not one choice")
+            .That(h.Window.ModalChoiceIds.Count).IsEqualTo(1);
+        h.Window.DismissModal();
+
+        h.ViewModel.ActivateForMouse(BackstageViewModel.UpdateCardId);
+        h.ViewModel.ActivateForMouse(BackstageWindow.UpdateInstallChoiceId);
+        Check.WithCustomMessage("the install-failed notice is not one choice")
+            .That(h.Window.ModalChoiceIds.Count).IsEqualTo(1);
+        h.Window.DismissModal();
+    }
+
     [StaFact]
     public void AutoCloseCountdown_RendersTheRuledText_AndHidesAtZero()
     {
@@ -266,6 +348,14 @@ public class BackstageWindowTests
 
         h.Window.SetAutoCloseCountdown(0);
         h.Window.UpdateLayout();
+        // LOAD-BEARING — do not delete. This is the ONLY call that catches a one-word
+        // `Visibility.Hidden` -> `Visibility.Collapsed` tidy-up on the countdown's HIDE branch
+        // (`SetAutoCloseCountdown(0)`). The first two calls pass with that mutant because the
+        // reserved slot still works while the pill is showing; M1 (hide branch, one word) is RED
+        // only here, at `drawn top 487 vs registered 539` = 52 DIP of card offset (the badge
+        // collapses; its host margin remains). Removing this call makes the mutant GREEN (M1b)
+        // and lets `Collapsed`-on-hide ship silently. `Hidden` must stay on the hide branch
+        // specifically.
         AssertDrawnGeometryMatchesRegistered(h, "pill hidden again");
     }
 

@@ -295,8 +295,14 @@ public sealed partial class BackstageViewModel : DwellOverlayViewModelBase
     /// targets BEFORE the modal's own choices are registered, so a gaze resting on a card can never
     /// dwell through the modal. The View then calls <see cref="RegisterModalChoice"/> for each
     /// button and pushes each real centre through <see cref="UpdateModalChoiceCentre"/>.
+    /// <para>
+    /// Internal on purpose (the App is a friend): the only production caller is BackstageWindow's
+    /// enum-derived <c>OpenModal</c>. Keeping the string overload off the public surface stops a
+    /// direct literal call from bypassing the <c>BackstageModal</c> classification; the App path
+    /// derives the id with <c>IdFor</c>.
+    /// </para>
     /// </summary>
-    public void ShowModal(string modalId)
+    internal void ShowModal(string modalId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modalId);
         ResetCardProgress();

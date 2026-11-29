@@ -377,25 +377,31 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     }
 
     /// <summary>
-    /// F2: only a CONFIRMATION suspends the deadline; a one-button notice does not. The view
-    /// model's <see cref="BackstageViewModel.IsModalOpen"/> is true for both, so the modal id is
-    /// classified next to the ids themselves. A confirmation dismissal grants a fresh 60 s; a
-    /// notice dismissal changes nothing (the deadline has been running throughout).
+    /// F2: only a CONFIRMATION suspends the deadline; a one-button notice does not. The
+    /// classification is read from the window's typed <see cref="BackstageWindow.BackstageModal"/>
+    /// state (the VM's <c>ModalId</c> is the enum-derived wire id); the window's modal member is
+    /// set before <c>ShowModal</c> raises the VM event. A confirmation dismissal grants a fresh
+    /// 60 s; a notice dismissal changes nothing (the deadline has been running throughout).
     /// </summary>
     private void OnBackstageViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not (nameof(BackstageViewModel.IsModalOpen) or nameof(BackstageViewModel.ModalId)))
             return;
 
+        // The menu is closed or its teardown has already stopped the policy: no deadline to touch.
+        // This is also what keeps the app-lifetime handler off the null-window path.
+        if (_idleClose is null)
+            return;
+
         var confirmationOpen = _viewModel?.IsModalOpen == true
-            && BackstageWindow.IsConfirmationModal(_viewModel.ModalId);
+            && _window?.IsConfirmationModalOpen == true;
 
         if (confirmationOpen)
         {
-            _idleClose?.Suspend();
+            _idleClose.Suspend();
             _window?.SetAutoCloseCountdown(0);
         }
-        else if (_idleClose is { IsSuspended: true })
+        else if (_idleClose.IsSuspended)
         {
             // A confirmation was replaced by a notice, or dismissed: leave the suppression state
             // with a fresh 60 s. A notice that merely opens or closes leaves IsSuspended false and

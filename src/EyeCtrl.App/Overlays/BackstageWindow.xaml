@@ -78,8 +78,10 @@
                             <ContentControl x:Name="InstallBadgeHost" HorizontalContentAlignment="Left"/>
                             <ContentControl x:Name="SupervisorBadgeHost" HorizontalContentAlignment="Left"/>
                         </UniformGrid>
+                        <!-- Wave D F1: the host is always laid out; the badge inside toggles
+                             Hidden/Visible so the paused slot keeps its height. -->
                         <ContentControl x:Name="PausedBadgeHost" Margin="0,10,0,0"
-                                        HorizontalContentAlignment="Left" Visibility="Collapsed"/>
+                                        HorizontalContentAlignment="Left"/>
                         <!-- Wave D: the auto-close notice. F1: the HOST is always laid out; only
                              the badge's Visibility changes, so showing the pill causes no
                              row-height change. The slot is reserved at Configure, before

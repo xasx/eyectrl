@@ -2,7 +2,9 @@ namespace EyeCtrl.App.Tests.Backstage;
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using EyeCtrl.App.Overlays;
@@ -492,38 +494,98 @@ public class BackstageAutoCloseTests
         Check.That(h.BackstageVm.IsModalOpen).IsTrue();
         Check.That(h.BackstageVm.ModalId).IsEqualTo(BackstageWindow.UpdateModalId);
 
+        // The confirmation suspends; spend 30 s of it. The replacement must grant a fresh 60 s from
+        // the replacement, not resume the stale deadline and not stay suspended.
+        h.Advance(TimeSpan.FromSeconds(30));
+        h.TickIdle();
+        Check.That(h.Coordinator.IsOpen).IsTrue();
+
         // The handoff fails; RunUpdate replaces the confirmation with the one-button notice.
         h.BackstageVm.ActivateForMouse(BackstageWindow.UpdateInstallChoiceId);
         Check.That(h.BackstageVm.IsModalOpen).IsTrue();
         Check.WithCustomMessage("the failed launch did not replace the confirmation with its notice")
             .That(h.BackstageVm.ModalId).IsEqualTo(BackstageWindow.InstallFailedModalId);
 
-        h.Advance(TimeSpan.FromSeconds(59));
+        h.Advance(TimeSpan.FromSeconds(59));   // t = 89: a fresh 60 from t = 30 is still open
         h.TickIdle();
         Check.WithCustomMessage("a failure notice replacing a confirmation left the deadline suspended")
             .That(h.Coordinator.IsOpen).IsTrue();
 
-        h.Advance(TimeSpan.FromSeconds(1));
+        h.Advance(TimeSpan.FromSeconds(1));    // t = 90: the fresh 60 ends
         h.TickIdle();
-        Check.That(h.Coordinator.IsOpen).IsFalse();
+        Check.WithCustomMessage("a failure notice replaced a confirmation but did not grant a fresh 60 s")
+            .That(h.Coordinator.IsOpen).IsFalse();
     }
 
     /// <summary>
-    /// F2 classification pin, next to the ids: every confirmation suspends, every one-button
-    /// notice (restart-in-progress, restart-refused, install-failed) does not. A new modal id
-    /// must be added here deliberately.
+    /// F2 classification pin over the typed enum: every confirmation suspends, every one-button
+    /// notice (restart-in-progress, restart-refused, install-failed) does not. The ratchet below
+    /// guarantees every enum member is in one of the two production lists.
     /// </summary>
     [Theory]
-    [InlineData(BackstageWindow.QuitModalId, true)]
-    [InlineData(BackstageWindow.RestartModalId, true)]
-    [InlineData(BackstageWindow.UpdateModalId, true)]
-    [InlineData(BackstageWindow.RollbackModalId, true)]
-    [InlineData(BackstageWindow.UninstallModalId, true)]
-    [InlineData(BackstageWindow.RestartInProgressModalId, false)]
-    [InlineData(BackstageWindow.RestartRefusedModalId, false)]
-    [InlineData(BackstageWindow.InstallFailedModalId, false)]
-    public void OnlyConfirmationModals_SuspendTheDeadline(string modalId, bool isConfirmation) =>
-        Check.That(BackstageWindow.IsConfirmationModal(modalId)).IsEqualTo(isConfirmation);
+    [InlineData("QuitConfirm", true)]
+    [InlineData("RestartConfirm", true)]
+    [InlineData("UpdateConfirm", true)]
+    [InlineData("RollbackConfirm", true)]
+    [InlineData("UninstallConfirm", true)]
+    [InlineData("RestartInProgress", false)]
+    [InlineData("RestartRefused", false)]
+    [InlineData("InstallFailed", false)]
+    [InlineData("None", false)]
+    public void OnlyConfirmationModals_SuspendTheDeadline(string modalName, bool isConfirmation)
+    {
+        var modal = Enum.Parse<BackstageWindow.BackstageModal>(modalName);
+        Check.That(BackstageWindow.IsConfirmationModal(modal)).IsEqualTo(isConfirmation);
+    }
+
+    /// <summary>
+    /// The classification ratchet. The two production lists are hand-written and independent:
+    /// deriving the notice list from <c>Enum.GetValues().Except(confirmations)</c> would make the
+    /// union pass by construction for ever. A new enum member added and left unclassified must go
+    /// RED here; <c>None</c> is excluded by name, never by a wildcard arm.
+    /// </summary>
+    [Fact]
+    public void EveryBackstageModalKind_IsInExactlyOneClassificationList()
+    {
+        var all = Enum.GetValues<BackstageWindow.BackstageModal>()
+            .Where(m => m != BackstageWindow.BackstageModal.None)
+            .ToList();
+        var confirmations = BackstageWindow.ConfirmationModalKinds;
+        var notices = BackstageWindow.NoticeModalKinds;
+
+        Check.WithCustomMessage("a modal kind is in both classification lists")
+            .That(confirmations.Intersect(notices)).IsEmpty();
+        Check.WithCustomMessage("None is in the confirmation list")
+            .That(confirmations.Contains(BackstageWindow.BackstageModal.None)).IsFalse();
+        Check.WithCustomMessage("None is in the notice list")
+            .That(notices.Contains(BackstageWindow.BackstageModal.None)).IsFalse();
+
+        // LOAD-BEARING — do not replace with Enum.GetValues().Except(confirmations), and do not
+        // delete this check. It is what fails when a new enum member is added and left in NEITHER
+        // hand-written production list; the intersection/None checks above stay green because an
+        // unlisted member is in neither. Deriving the notice list would make this pass by
+        // construction for ever, which is the vacuous shape this ratchet exists to prevent.
+        Check.WithCustomMessage(
+                "a modal kind is in neither classification list; add it to ConfirmationModalKinds or NoticeModalKinds")
+            .That(confirmations.Concat(notices).ToHashSet().SetEquals(all)).IsTrue();
+    }
+
+    /// <summary>
+    /// Residual from the ruling: BackstageViewModel's string ShowModal is internal, and this is its
+    /// only production call site — the window's enum-derived OpenModal path. A future direct call
+    /// elsewhere would bypass the BackstageModal classification and inherit the safe notice default
+    /// invisibly to the enum ratchet; keep this pin tight if the call ever moves.
+    /// </summary>
+    [Fact]
+    public void TheOnlyProductionBackstageShowModalCall_IsTheEnumDerivedOpenModalPath()
+    {
+        var path = Path.Combine(
+            SourceScanner.RepoRoot().FullName,
+            "src", "EyeCtrl.App", "Overlays", "BackstageWindow.xaml.cs");
+        var source = File.ReadAllText(path);
+        Check.WithCustomMessage("BackstageWindow no longer has exactly one _vm.ShowModal call")
+            .That(Regex.Matches(source, @"_vm\.ShowModal\s*\(").Count).IsEqualTo(1);
+    }
 
     [StaFact]
     public void AutoClose_IsSuppressedWhileHiddenForTheUninstallHandoff_AndTheWindowSurvives()

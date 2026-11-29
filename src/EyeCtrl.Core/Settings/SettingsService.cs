@@ -552,8 +552,9 @@ public class SettingsService
 
     // The commit-rule settings landed unguarded-by-setter, like the gaze-indicator visuals, so a
     // hand-edited file must clamp rather than trip the whole-file default. StabilityWindowSize is
-    // additionally lifted to StabilitySampleCount: K > M would make stability onset impossible and
-    // manual selection would silently stop activating.
+    // additionally lifted to StabilitySampleCount so the pair passes Validate: K > M is rejected
+    // there, and Save throws on a rejected pair. (The onset itself is not impossible at K > M —
+    // ManualSelectionDwellService uses Max(M, K) — so the lift is about the save contract.)
     private void ClampManualSelectionTargeting(ManualSelectionSettings ms)
     {
         var (hold, k, m, skip) = (

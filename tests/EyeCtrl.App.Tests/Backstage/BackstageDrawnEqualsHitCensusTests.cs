@@ -63,9 +63,10 @@ using EyeCtrl.ViewModels.Messages;
 /// itself and pass over every defect. Measured on this file: R1 (a 210 DIP header growth queued at
 /// Loaded AFTER the position pass) is <b>RED ×3</b> — the three main-surface tests; R1 plus one
 /// <c>UpdatePositions()</c> at the four read sites is <b>GREEN ×4</b>, and that pump takes BOTH real
-/// paused REDs with it. The delta is exactly the push this harness does not make. A future edit
-/// that adds a push at a read site re-creates the tautology silently; the two marker comments at
-/// <see cref="CensusHarness.Settle"/> and above are where that edit would show up.
+/// paused REDs with it. The delta is exactly the push this harness does not make. The two marker
+/// comments at <see cref="CensusHarness.Settle"/> and above write the rule down where it lives; the
+/// file-level scan <see cref="TheCensusFile_MakesNoPositionPush_OutsideComments"/> enforces it
+/// mechanically, so an edit at a read site cannot pass silently.
 /// </para>
 ///
 /// <para>
@@ -242,7 +243,9 @@ public class BackstageDrawnEqualsHitCensusTests
             // The probe rebuild is dispatched at Normal priority, which outranks Loaded: without
             // this line, a synchronous 0×0 registration inside the rebuild runs first and this
             // still-pending pass then computes the rebuilt faces' live rectangles and REPAIRS it.
-            // Measured: with this line removed, M1 goes GREEN.
+            // Measured: with this line removed, THIS test goes GREEN; the suite still reds —
+            // BackstageInstallRowTests.ProbeCompletion_RegistersTheNewCardsWithLiveRectangles
+            // catches M1 too. Do not read this single-test pair as the only cover.
             h.Settle();
 
             h.Gateways!.UpdateOffer = Offer;
@@ -319,14 +322,6 @@ public class BackstageDrawnEqualsHitCensusTests
         h.Settle();
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
 
-        // ⚠️ Review 01 F1: this is the guard that must survive the Wave D merge. On that base
-        // PausedBadgeHost has no Visibility and is never written, and ApplyPausedBadge flips the
-        // BADGE between Visible and Hidden (always laid out), so the two view-level guards below
-        // become constant-true. The VM state is the only one that still proves the paused path ran.
-        Check.WithCustomMessage(
-                $"{state}: the VM never entered the paused state, so the row would be vacuous")
-            .That(h.ViewModel.PausedIndicatorVisible).IsTrue();
-
         var host = (ContentControl)h.Window.FindName("PausedBadgeHost");
         Check.WithCustomMessage($"{state}: the paused badge was not shown, so the row would be vacuous")
             .That(host.Visibility).IsEqualTo(Visibility.Visible);
@@ -341,21 +336,48 @@ public class BackstageDrawnEqualsHitCensusTests
                 + "state cannot move the header, so the row would be vacuous.")
             .That(badge.ActualHeight).IsStrictlyGreaterThan(0);
 
+        // Review 02 F1, second half, added NOW: on this base the badge's own Visibility is never
+        // written, so this is constant-true today. After the Wave D merge ApplyPausedBadge flips
+        // THIS element between Visible and Hidden (the host becomes always-Visible), which makes
+        // this the real view-level guard: the VM can be paused while the badge was never drawn if
+        // the property-changed wiring to ApplyPausedBadge breaks.
+        Check.WithCustomMessage(
+                $"{state}: the paused badge itself is {badge.Visibility}, not Visible — the surface is "
+                + "in the paused state but no paused badge was drawn (constant-true on this base; the "
+                + "real guard after the Wave D merge).")
+            .That(badge.Visibility).IsEqualTo(Visibility.Visible);
+
+        // ⚠️ Review 01 F1: deliberately the LAST view check. Reaching this line proves the three
+        // guards above did not fire — on the Wave D base those are constant-true, so the VM state
+        // is the only assertion that still proves the paused path ran. Without it these cells
+        // would pass with the IsPaused drive deleted entirely.
+        Check.WithCustomMessage(
+                $"{state}: the VM never entered the paused state, so the row would be vacuous")
+            .That(h.ViewModel.PausedIndicatorVisible).IsTrue();
+
         var drawn = DrawMainFaces(h.Window);
-        // The installed cell must actually draw the row it claims, or it would collapse into the
-        // dev cell and prove nothing about the cards below the header.
-        if (gateways is not null)
-        {
-            foreach (var cardId in new[]
-                     {
-                         BackstageViewModel.UpdateCardId,
-                         BackstageViewModel.RollbackCardId,
-                         BackstageViewModel.UninstallCardId,
-                     })
+        // Floor the drawn set in BOTH cells, so an empty/partial surface cannot pass by drawing
+        // less: the dev cell must show its three cards + close disc, the installed cell its three
+        // install cards as well. (AssertSurface would also red a registered target with no face;
+        // this names the missing element at the state, which is easier to act on.)
+        var required = gateways is null
+            ? new[]
             {
-                Check.WithCustomMessage($"{state}: the full install row was not drawn ({cardId} missing)")
-                    .That(drawn.ContainsKey(cardId)).IsTrue();
+                BackstageViewModel.QuitCardId,
+                BackstageViewModel.RestartCardId,
+                BackstageViewModel.CalibrateCardId,
+                BackstageViewModel.CloseTargetId,
             }
+            : new[]
+            {
+                BackstageViewModel.UpdateCardId,
+                BackstageViewModel.RollbackCardId,
+                BackstageViewModel.UninstallCardId,
+            };
+        foreach (var id in required)
+        {
+            Check.WithCustomMessage($"{state}: the surface did not draw '{id}'")
+                .That(drawn.ContainsKey(id)).IsTrue();
         }
 
         AssertSurface(state, h, drawn, new HashSet<string>(StringComparer.Ordinal));
@@ -463,64 +485,151 @@ public class BackstageDrawnEqualsHitCensusTests
 
     /// <summary>
     /// Wave D's auto-close countdown pill is not in this base (<c>feat/backstage-wd-auto-close</c>
-    /// is unpushed and in review). The row is written anyway so the state cannot be silently
-    /// dropped: it skips by name while the pill is absent.
+    /// is not merged). The row is keyed on the DRIVER, never on a member name: a name-keyed row is
+    /// how this state silently stops being tested (review 01 F2, measured — an always-Visible
+    /// reserved host whose name matches, while the state-bearing child does not, makes the row pass
+    /// over a surface where no countdown was ever shown).
     /// <para>
-    /// ⚠️ <b>MERGE-TIME — do NOT trust this row's green until it is rewritten (review 01 F2).</b>
-    /// The selector is <c>Name.Contains("AutoClose")</c> and it is case-sensitive. On Wave D the
-    /// state-bearing field is <c>_autoCloseBadge</c> (<c>"autoClose"</c>) and does NOT match; the
-    /// only matching <see cref="FrameworkElement"/> is the reserved <c>AutoCloseBadgeHost</c> slot,
-    /// which is always Visible and always laid out. Forcing Visible on it is a no-op, so after the
-    /// merge this row would pass trivially over a surface where the pill was never shown — a
-    /// permanently green row named for a state it never enters, which is the silently-dropped row
-    /// the ticket forbade. On the merge base, drive the real path
-    /// (<c>SetAutoCloseCountdown(n)</c>) and make the row non-vacuous with
-    /// <c>AutoCloseCountdownSecondsForTest != 0</c> plus the badge's own Visibility.
+    /// Three outcomes, all deliberate: no <c>*utoClose*</c> member anywhere AND no
+    /// <c>SetAutoCloseCountdown</c> → skip by name (this base); a member is present but the driver
+    /// is not → RED *by name* ("rewire this row, do NOT let it pass"); driver present → invoke it,
+    /// require <c>AutoCloseCountdownSecondsForTest &gt; 0</c>, require the state-bearing badge (not
+    /// the reserved <c>*Host</c> slot) to be Visible with non-zero height, then census.
+    /// </para>
+    /// <para>
+    /// The presence probe uses <c>"utoClose"</c> so it matches both <c>_autoCloseBadge</c> and
+    /// <c>AutoCloseBadgeHost</c> without guessing casing. Driver and probe names re-checked against
+    /// the Wave D merge target: <c>SetAutoCloseCountdown</c>,
+    /// <c>AutoCloseCountdownSecondsForTest</c>.
     /// </para>
     /// </summary>
     [StaFact]
     public void AutoCloseCountdownPillState_IsCovered_WhenTheWaveDPillExists()
     {
-        var pillMember = typeof(BackstageWindow)
-            .GetMembers(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            .Where(m => m.Name.Contains("AutoClose", StringComparison.Ordinal))
-            .ToList();
+        const BindingFlags All = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        const string driverName = "SetAutoCloseCountdown";
+        const string secondsProbeName = "AutoCloseCountdownSecondsForTest";
+        const string presenceNeedle = "utoClose";
 
-        if (pillMember.Count == 0)
+        var windowType = typeof(BackstageWindow);
+        var driver = windowType.GetMethod(driverName, All);
+        var anyPillMember = windowType.GetMembers(All)
+            .Any(m => m.Name.Contains(presenceNeedle, StringComparison.Ordinal));
+
+        if (driver is null && !anyPillMember)
         {
             Assert.Skip(
-                "Wave D's auto-close countdown pill is absent from this base: the state row is "
-                + "written but cannot be driven here (feat/backstage-wd-auto-close is unpushed).");
+                $"Wave D's auto-close countdown pill is absent from this base (no {driverName} "
+                + "driver and no *utoClose* member): the state row is written but cannot be driven "
+                + "here (feat/backstage-wd-auto-close is not merged).");
         }
+
+        // A member exists but the driver does not: the pill arrived under different names. This is
+        // a blocking RED, not a skip — a silently passing row named for a state it never enters is
+        // exactly what the ticket forbade.
+        Check.WithCustomMessage(
+                $"A Wave D auto-close member exists but the {driverName} driver does not: the pill "
+                + "arrived under different names, so this row cannot drive the countdown state. "
+                + "Rewire this row (driver + its seconds probe) — do NOT let it pass over a surface "
+                + "where the pill was never shown.")
+            .That(driver).IsNotNull();
 
         using var h = new CensusHarness();
         h.Settle();
 
-        var pill = pillMember
+        var secondsBefore = ReadSecondsProbe(h.Window, secondsProbeName);
+        driver!.Invoke(h.Window, [7]);
+        h.Window.UpdateLayout();
+
+        var secondsAfter = ReadSecondsProbe(h.Window, secondsProbeName);
+        Check.WithCustomMessage(
+                $"After {driverName}(7), {secondsProbeName} is {secondsAfter} (was {secondsBefore}): "
+                + "the countdown state was not entered, so the row would be vacuous.")
+            .That(secondsAfter).IsStrictlyGreaterThan(0);
+
+        // The state-bearing badge — the element Wave D shows/hides — not the always-Visible
+        // reserved host. Excluding *Host is what stops the row binding to the slot again.
+        var badge = windowType.GetMembers(All)
+            .Where(m => m.Name.Contains(presenceNeedle, StringComparison.Ordinal)
+                        && !m.Name.EndsWith("Host", StringComparison.OrdinalIgnoreCase))
             .Select(m => m switch
             {
                 FieldInfo field => field.GetValue(h.Window),
-                PropertyInfo property => property.GetValue(h.Window),
+                PropertyInfo property when property.GetIndexParameters().Length == 0
+                    => property.GetValue(h.Window),
                 _ => null,
             })
             .OfType<FrameworkElement>()
             .FirstOrDefault();
 
         Check.WithCustomMessage(
-                "A Wave D auto-close member exists but the census cannot reach it as a "
-                + "FrameworkElement: extend this row to drive the real pill state instead of "
-                + "allowing the state to ship uncovered.")
-            .That(pill).IsNotNull();
+                "The countdown driver ran, but no state-bearing *utoClose* FrameworkElement could be "
+                + "reached (only a *Host reserved slot, or none at all). This row cannot prove the "
+                + "pill was drawn — rewire it rather than letting it pass.")
+            .That(badge).IsNotNull();
 
-        pill!.Visibility = Visibility.Visible;
-        h.Window.UpdateLayout();
         Check.WithCustomMessage(
-                $"The countdown pill drew zero height (ActualHeight={pill.ActualHeight} DIP): the state "
-                + "row would be vacuous.")
-            .That(pill.ActualHeight).IsStrictlyGreaterThan(0);
+                $"After {driverName}(7), the state-bearing badge is {badge!.Visibility}, not Visible: "
+                + "the countdown state was entered but no pill was drawn.")
+            .That(badge.Visibility).IsEqualTo(Visibility.Visible);
+        Check.WithCustomMessage(
+                "The state-bearing countdown badge drew zero height "
+                + $"(ActualHeight={badge.ActualHeight} DIP): the row would be vacuous.")
+            .That(badge.ActualHeight).IsStrictlyGreaterThan(0);
 
         AssertSurface("auto-close countdown pill shown", h, DrawMainFaces(h.Window),
             new HashSet<string>(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Reads a Wave D seconds probe by name, preferring a property and falling back to a field, so
+    /// the row does not break on which shape the merge base chose. A missing probe is a named RED.
+    /// </summary>
+    private static int ReadSecondsProbe(BackstageWindow window, string name)
+    {
+        const BindingFlags All = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = typeof(BackstageWindow);
+        var property = type.GetProperty(name, All);
+        object? value = property is not null && property.GetIndexParameters().Length == 0
+            ? property.GetValue(window)
+            : type.GetField(name, All)?.GetValue(window);
+
+        Check.WithCustomMessage(
+                $"The countdown driver exists but {name} does not (or is not readable): this row "
+                + "cannot prove the countdown state was entered. Rewire it rather than letting it pass.")
+            .That(value).IsNotNull();
+
+        return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Mechanical guard for the property the census's teeth rest on: no position push may appear in
+    /// this file outside a comment. A push added at a read site would compare a computation to
+    /// itself — the exact blinding mode the ticket names (review 01 F3, measured: R1 is RED ×3 and
+    /// R1 plus one push at the read sites is GREEN ×4). Comments are stripped so this file's many
+    /// prose mentions do not match, and the needle is assembled from two halves so this assertion's
+    /// own message cannot match either.
+    /// </summary>
+    [Fact]
+    public void TheCensusFile_MakesNoPositionPush_OutsideComments()
+    {
+        var needle = "Update" + "Positions(";
+        var path = System.IO.Path.Combine(SourceScanner.RepoRoot().FullName,
+            "tests", "EyeCtrl.App.Tests", "Backstage", "BackstageDrawnEqualsHitCensusTests.cs");
+
+        Check.WithCustomMessage($"The census file was not found at {path}: this scan would be vacuous.")
+            .That(System.IO.File.Exists(path)).IsTrue();
+
+        var source = SourceScanner.StripComments(System.IO.File.ReadAllText(path));
+        Check.WithCustomMessage($"The scan read no census source at {path}: it would be vacuous.")
+            .That(source.Contains("PointToScreen(", StringComparison.Ordinal)).IsTrue();
+
+        Check.WithCustomMessage(
+                $"The census file calls {needle} outside a comment. Nothing may push positions "
+                + "between a state change and a read — that turns the census into a comparison of a "
+                + "computation to itself (review 01 F3: R1 RED ×3, R1 + one push GREEN ×4). Drain with "
+                + "h.Settle() BEFORE the state change; after it, settle layout only.")
+            .That(source.Contains(needle, StringComparison.Ordinal)).IsFalse();
     }
 
     // ── Assertions ────────────────────────────────────────────────────────────────────────────
@@ -529,6 +638,11 @@ public class BackstageDrawnEqualsHitCensusTests
     /// The whole census for one surface state: every registered target has a drawn face, every
     /// drawn face has a registered target, and each pair's geometry agrees. Mismatches are
     /// COLLECTED so one RED names every target in the state, not just the first one NFluent met.
+    /// <para>
+    /// Every row funnels its read through this method, so a position push added just before a call
+    /// would be the one edit that blinds the whole file. It is banned by the source scan
+    /// <see cref="TheCensusFile_MakesNoPositionPush_OutsideComments"/>; do not weaken that scan.
+    /// </para>
     /// </summary>
     private static void AssertSurface(
         string state,
@@ -663,9 +777,11 @@ public class BackstageDrawnEqualsHitCensusTests
     private static string Px(double value) => $"{value}px";
 
     /// <summary>
-    /// The close disc's epsilon. Unlike a card, its two numbers come from DIFFERENT elements and
-    /// different arithmetic: the registration takes <c>CloseHost</c>'s centre, while this read
-    /// takes the mid-point of the drawn <see cref="Ellipse"/>'s own rectangle. The halves can
+    /// The close disc's epsilon. Unlike a card, its numbers come from different sources and
+    /// different arithmetic: the registered CENTRE is <c>CloseHost</c>'s centre; the registered
+    /// RADIUS is <c>DpiHelper.LogicalToPhysicalX(UIConstants.ButtonRadius)</c> — the third source,
+    /// and the one <c>ApplyDpiChangeAfterLayout</c> exists for; and the drawn centre/radius are the
+    /// mid-point and half-width of the drawn <see cref="Ellipse"/>'s own rectangle. The halves can
     /// round differently, so 1e-6 is a floating-point guard, not a tolerance for real drift.
     /// </summary>
     private static bool NearlyEqual(double a, double b) => Math.Abs(a - b) <= 1e-6;

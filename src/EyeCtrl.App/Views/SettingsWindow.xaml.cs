@@ -1001,6 +1001,15 @@ public partial class SettingsWindow : OverlayWindow
     }
 
     /// <summary>
+    /// The tab face the window itself built for <paramref name="id"/>. Its background brush and its
+    /// bar transform ARE the instances the window's <c>_tabBrushes</c>/<c>_tabProgressScales</c>
+    /// key, so a headless test reads what the instance <c>TabProgress</c> handler wrote rather than
+    /// a copy of the rule (D4 fixup-02 R2).
+    /// </summary>
+    /// <param name="id">The tab's dwell id.</param>
+    internal Border TabFaceOf(string id) => _tabButtons[id];
+
+    /// <summary>
     /// Attaches — and dwell-registers — only the current tab page's buttons. Tabs left on
     /// other pages are detached AND unregistered: a hidden tab with a live hit circle is a
     /// gaze trap (a dwell "succeeds" on invisible chrome whose position update silently fails).

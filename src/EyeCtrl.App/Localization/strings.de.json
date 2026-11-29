@@ -3194,8 +3194,8 @@
     "src": "8138644d"
   },
   "settings.selection.stability.description": {
-    "text": "So viele ruhige Blickpunkte braucht die Lupe, bevor sie ihren Anker setzt. Mehr ist ruhiger, aber langsamer; das Messfenster wächst mit.",
-    "src": "5de28171"
+    "text": "So viele ruhige Blickpunkte braucht die Lupe, bevor sie ihren Anker setzt. Mehr ist ruhiger, aber langsamer; höchstens so viele, wie ins Messfenster passen.",
+    "src": "a09a6d10"
   },
   "settings.selection.stability.label": {
     "text": "Ruhige Blickpunkte (Lupe)",

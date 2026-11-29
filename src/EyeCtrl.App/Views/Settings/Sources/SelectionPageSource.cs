@@ -53,7 +53,7 @@ internal sealed class SelectionPageSource : ISettingsPageSource
                 // Wave D D4: the other two knobs of the Lupe's commit rule, beside the hold
                 // tolerance they combine with. Both bind existing properties (defaults 5 and 3;
                 // the owner's file holds 5 and 7/10), so there is no migration and no default
-                // change. The sample-count setter lifts StabilityWindowSize to keep K <= M.
+                // change.
                 new SliderSpec("s_stability",
                     StringTable.Current.T("settings.selection.stability.label"), 2, stabilityMax, 1, 0,
                     () => s.ManualSelection.StabilitySampleCount, v => { s.ManualSelection.StabilitySampleCount = (int)v; _ctx.ApplyAndSave(); })

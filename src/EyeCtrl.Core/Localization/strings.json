@@ -5814,7 +5814,7 @@
     "args": []
   },
   "settings.selection.stability.description": {
-    "text": "Steady gaze points the magnifier needs before it sets its anchor. Higher is steadier but slower; the measuring window grows with it.",
+    "text": "Steady gaze points the magnifier needs before it sets its anchor. Higher is steadier but slower; it can go up to the size of the measuring window.",
     "who": "user",
     "where": "settings",
     "fit": "prose",

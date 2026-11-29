@@ -273,6 +273,10 @@ internal sealed class ToolbarLifecycleCoordinator : CoordinatorBase
         _autoHide?.ResetToVisible();
     }
 
+    /// <summary>Live-applies the owner's auto-hide delay, summon dwell and summon depth (D5).</summary>
+    public void UpdateTimings(Core.Settings.DwellSettings dwell) =>
+        _autoHide?.UpdateTimings(dwell.ToolbarAutoHideMs, dwell.ToolbarSummonDwellMs, dwell.ToolbarSummonDepthPx);
+
     public void UpdateEnabled(bool enabled) => _autoHide?.UpdateEnabled(enabled);
     public void UpdateEdge(string edge) => _autoHide?.UpdateEdge(edge);
     public void ReassertVisibility() => _autoHide?.ReassertVisibility();
@@ -370,9 +374,9 @@ internal sealed class ToolbarLifecycleCoordinator : CoordinatorBase
             screenW: System.Windows.SystemParameters.PrimaryScreenWidth * DpiHelper.ScaleX,
             screenH: System.Windows.SystemParameters.PrimaryScreenHeight * DpiHelper.ScaleY,
             toolbarRect: toolbarRect,
-            hideDelayMs: 5000,
-            summonDelayMs: 400,
-            offScreenMarginPx: 50,
+            hideDelayMs: Context.Settings.Dwell.ToolbarAutoHideMs,
+            summonDelayMs: Context.Settings.Dwell.ToolbarSummonDwellMs,
+            offScreenMarginPx: Context.Settings.Dwell.ToolbarSummonDepthPx,
             calibrationActive: () => AutoHideGateClosed(_modal.ProbeOpen, Context.CalibrationService.IsSessionActive),
             // Read per call, not cached, so a mid-session recalibration takes effect. Identity while
             // no calibration is loaded, which makes this a no-op until one is. Deliberately NOT
@@ -389,10 +393,13 @@ internal sealed class ToolbarLifecycleCoordinator : CoordinatorBase
         vis.VisibilityChanged += visible => ToolbarVisibilityChanged?.Invoke(visible);
 
         Log.Information(
-            "Toolbar auto-hide wired: edge={Edge} enabled={Enabled} rect={Rect} screen={W}x{H} hideMs=5000 summonMs=400 margin=50",
+            "Toolbar auto-hide wired: edge={Edge} enabled={Enabled} rect={Rect} screen={W}x{H} hideMs={HideMs} summonMs={SummonMs} margin={Margin}",
             s.DockedEdge, enabled, toolbarRect,
             System.Windows.SystemParameters.PrimaryScreenWidth * DpiHelper.ScaleX,
-            System.Windows.SystemParameters.PrimaryScreenHeight * DpiHelper.ScaleY);
+            System.Windows.SystemParameters.PrimaryScreenHeight * DpiHelper.ScaleY,
+            Context.Settings.Dwell.ToolbarAutoHideMs,
+            Context.Settings.Dwell.ToolbarSummonDwellMs,
+            Context.Settings.Dwell.ToolbarSummonDepthPx);
 
         _autoHide = controller;
         _visibility = vis;

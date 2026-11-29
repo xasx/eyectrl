@@ -70,6 +70,21 @@ internal sealed class DwellPageSource : ISettingsPageSource
                     StringTable.Current.T("settings.dwell.task_switcher_tile.label"), 500, 2500, 100, 0,
                     () => d.TaskSwitcherTileDwellMs, v => { d.TaskSwitcherTileDwellMs = (int)v; _ctx.ApplyAndSave(); })
                     { Description = StringTable.Current.T("settings.dwell.task_switcher_tile.description") },
+                // D5: the three literals behind the toolbar's hide and summon, here so the owner can
+                // tune them. Defaults are the old literals (5000 ms, 400 ms, 50 px). Live like the
+                // rows around them (the controller takes them from OnSettingsChanged).
+                new SliderSpec("d_tool_autohide",
+                    StringTable.Current.T("settings.dwell.toolbar_autohide.label"), 2000, 30000, 500, 0,
+                    () => d.ToolbarAutoHideMs, v => { d.ToolbarAutoHideMs = (int)v; _ctx.ApplyAndSave(); })
+                    { Description = StringTable.Current.T("settings.dwell.toolbar_autohide.description") },
+                new SliderSpec("d_tool_summon",
+                    StringTable.Current.T("settings.dwell.toolbar_summon.label"), 200, 1500, 50, 0,
+                    () => d.ToolbarSummonDwellMs, v => { d.ToolbarSummonDwellMs = (int)v; _ctx.ApplyAndSave(); })
+                    { Description = StringTable.Current.T("settings.dwell.toolbar_summon.description") },
+                new SliderSpec("d_tool_summon_depth",
+                    StringTable.Current.T("settings.dwell.toolbar_summon_depth.label"), 20, 200, 10, 0,
+                    () => d.ToolbarSummonDepthPx, v => { d.ToolbarSummonDepthPx = (int)v; _ctx.ApplyAndSave(); })
+                    { Description = StringTable.Current.T("settings.dwell.toolbar_summon_depth.description") },
 
                 GroupHeading("settings.dwell.group.typing.label"),
                 // 300 is the keyboard family's blink-credit floor, shared with the Core guard and the
@@ -186,6 +201,9 @@ internal sealed class DwellPageSource : ISettingsPageSource
                         d.ManualSelectionSideButtonDwellMs = def.ManualSelectionSideButtonDwellMs;
                         d.ToolbarButtonDwellMs = def.ToolbarButtonDwellMs;
                         d.TaskSwitcherTileDwellMs = def.TaskSwitcherTileDwellMs;
+                        d.ToolbarAutoHideMs = def.ToolbarAutoHideMs;
+                        d.ToolbarSummonDwellMs = def.ToolbarSummonDwellMs;
+                        d.ToolbarSummonDepthPx = def.ToolbarSummonDepthPx;
                         d.KeyboardKeyDwellMs = def.KeyboardKeyDwellMs;
                         d.KeyboardPredictionDwellMs = def.KeyboardPredictionDwellMs;
                         d.DwellCooldownMs = def.DwellCooldownMs;

@@ -49,6 +49,9 @@ public class OverlayManager : IOverlayManager
     private PauseIndicatorWindow _pauseIndicator = null!;
     /// <inheritdoc />
     public IPauseIndicatorOverlay PauseIndicator => _pauseIndicator;
+    private SummonCueWindow? _summonCue;
+    /// <inheritdoc />
+    public ISummonCueOverlay SummonCue => (ISummonCueOverlay?)_summonCue ?? NullSummonCue.Instance;
     private KeyboardWindow _keyboard = null!;
     /// <inheritdoc />
     public KeyboardWindow Keyboard => _keyboard;
@@ -221,6 +224,8 @@ public class OverlayManager : IOverlayManager
         _edgeButtonBarWindow = new EdgeButtonBarWindow();
         _actionMenuModBarWindow = new EdgeButtonBarWindow();
         _pauseIndicator = new PauseIndicatorWindow();
+        _summonCue = new SummonCueWindow();
+        _summonCue.SetEdge(settings.Toolbar.DockedEdge);
         // B2a: the strip's Resume target. REQUIRED on OverlayViewModels (B9 M2): a composition
         // root that forgets it no longer compiles, so the strip can never silently lose its disc.
         _pauseIndicator.SetViewModel(viewModels.ResumeStrip);

@@ -2298,6 +2298,30 @@
     "text": "Symbolleiste / Einstellungen (ms)",
     "src": "a1d8106f"
   },
+  "settings.dwell.toolbar_autohide.description": {
+    "text": "Wie lange der Blick von der angedockten Symbolleiste weg sein muss, bevor sie wegrutscht.",
+    "src": "efbb14ce"
+  },
+  "settings.dwell.toolbar_autohide.label": {
+    "text": "Symbolleiste blendet aus nach (ms)",
+    "src": "4504c2e5"
+  },
+  "settings.dwell.toolbar_summon.description": {
+    "text": "Wie lange der Blick über dem Bildschirmrand verweilen muss, um die ausgeblendete Symbolleiste zurückzuholen.",
+    "src": "bd427fc0"
+  },
+  "settings.dwell.toolbar_summon.label": {
+    "text": "Symbolleiste zurückholen: Blickdauer (ms)",
+    "src": "85c7d4e6"
+  },
+  "settings.dwell.toolbar_summon_depth.description": {
+    "text": "Wie weit der Blick über den Bildschirmrand hinausgehen muss. Ein kleinerer Wert holt sie schon bei flacherem Blick zurück; ein größerer vermeidet versehentliches Zurückholen.",
+    "src": "c7df0b46"
+  },
+  "settings.dwell.toolbar_summon_depth.label": {
+    "text": "Symbolleiste zurückholen: Tiefe (px)",
+    "src": "4c7ec004"
+  },
   "settings.eyecare.banner_dwell.description": {
     "text": "Wie lange der Blick auf den Schaltflächen des Pausenhinweises ruhen muss. 0 = gleiche Verweilzeit wie der Aktivator.",
     "src": "ebeb3dbb"

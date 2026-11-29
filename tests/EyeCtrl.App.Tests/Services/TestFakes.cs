@@ -367,11 +367,13 @@ internal static class TestFakes
         ICalibrationOverlay? calibration = null,
         ITrackStatusOverlay? trackStatus = null,
         Action? onReassertOverlayOrder = null,
-        ITaskSwitcherOverlay? taskSwitcher = null)
+        ITaskSwitcherOverlay? taskSwitcher = null,
+        ISummonCueOverlay? summonCue = null)
         => new PartialOverlayManager(
             edgeButtonBar, toolbar, pauseIndicator, manualSelection, manualSelectionIndicator,
             cursorCircle, activationButton, glassBackdrop, actionMenuModBar, actionMenu, calibration,
-            trackStatus, onReassertOverlayOrder, taskSwitcher);
+            trackStatus, onReassertOverlayOrder, taskSwitcher)
+        { SummonCueForTest = summonCue };
 
     /// <summary>No-op track-status overlay: <c>SettingsUiCoordinator.OnInitialize</c> dereferences
     /// <c>IOverlayManager.TrackStatus</c> unconditionally (UpdateTrackStatusVisibility), so any
@@ -586,6 +588,11 @@ internal static class TestFakes
 
         public IModesMenuOverlay ModesMenu => throw new NotImplementedException();
         public IRepeatCursorOverlay RepeatCursor => throw new NotImplementedException();
+
+        /// <summary>D5: the summon cue; null = the interface's no-op default, like every other
+        /// manager that supplies none.</summary>
+        public ISummonCueOverlay? SummonCueForTest { get; init; }
+        public ISummonCueOverlay SummonCue => SummonCueForTest ?? NullSummonCue.Instance;
 
         public PartialOverlayManager(IEdgeButtonBar? bar, IToolbarOverlay? toolbar,
             IPauseIndicatorOverlay? pauseIndicator, IManualSelectionOverlay? manualSelection,

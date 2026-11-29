@@ -725,6 +725,10 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
             ReinitializeToolbar(s);
         }
 
+        // D5: the summon/hide timings are Settings now; applied live, idempotent, outside the
+        // snapshot compare because they do not rebuild the band.
+        _toolbar.UpdateTimings(s.Dwell);
+
         // The keyboard snapshot compare + reload lives on KeyboardCoordinator (cluster 3), exposed
         // as the ReloadIfChanged seam. When the snapshot did NOT change (live-read settings like
         // MaxSuggestions, ShowPredictionConfidence, ShowPredictionTypes), the keyboard still

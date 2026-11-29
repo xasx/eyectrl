@@ -214,7 +214,8 @@ public class ToolbarSummonReplayTests
         // the advance zone (past the inner line, -20) advances it, so at the DEFAULT depth a shallow
         // look held for 1 to 3 s now also summons. Measured here, rho 0.7, hover mean y, 3 s; the
         // asserts are BANDS around the measurement (the model is not a promise): hover -25 summons
-        // most of the time, -10 almost never, and it never exceeds the same hover under inner line 0.
+        // most of the time (80.8 %), -10 almost never (3.2 %), and it never exceeds the same hover under
+        // inner line 0 (18.6 %).
         // Mutation: inner line 0 → hover -10 climbs to ~19 % and the < 8 % band REDs.
         foreach (var mean in new[] { -30.0, -25.0, -20.0, -15.0, -10.0, -5.0 })
         {
@@ -226,8 +227,8 @@ public class ToolbarSummonReplayTests
         var at25 = Rates(rng => Rest(rng, 0.7, -25, 100), 21);
         var at10 = Rates(rng => Rest(rng, 0.7, -10, 100), 21);
         Check.That(at25.Today).IsEqualTo(0.0);
-        Check.That(at25.Shipped >= 70.0 && at25.Shipped <= 90.0).IsTrue();      // measured 80.5 %
-        Check.That(at10.Shipped < 8.0).IsTrue();                                // measured 3.5 %
+        Check.That(at25.Shipped >= 70.0 && at25.Shipped <= 90.0).IsTrue();      // measured 80.8 %
+        Check.That(at10.Shipped < 8.0).IsTrue();                                // measured 3.2 %
         Check.That(at10.Shipped <= at10.Line0).IsTrue();
     }
 }

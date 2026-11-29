@@ -204,8 +204,8 @@ public class ToolbarSummonWobbleTests
         // WITHOUT noise a hold short of the threshold never starts a run, exactly as today. Real
         // tracker input is NOT noiseless: one sample past -50 starts a run, so at the default depth a
         // shallow hover can now summon (review F2; the measured rates are in the replay and in the
-        // comment at ToolbarAutoHideController.AdvanceInsetCapPx: hover -25 held 3 s summons 80.5 %,
-        // -10 only 3.5 %, today's rule 0). The noisy pins below hold that behaviour.
+        // comment at ToolbarAutoHideController.AdvanceInsetCapPx: hover -25 held 3 s summons 80.8 %,
+        // -10 only 3.2 %, today's rule 0). The noisy pins below hold that behaviour.
         var sut = Hidden(out var vis);
         var cue = vis.CueCalls;
 

@@ -166,10 +166,12 @@ public sealed class ToolbarAutoHideController
     /// <para>
     /// THE COST, stated honestly: the inner line also trims the shallow-hover path (a hover that
     /// touches -50 once and then sits in -50..0 used to keep advancing). Hover held for 3 s at
-    /// rho 0.7, any off-screen sample advances / inner line -20: at -30 98.0 / 96.2 %, at -25
-    /// 89.3 / 80.5 %, at -20 67.8 / 48.3 %, at -15 43.1 / 18.6 %, at -10 18.8 / 3.5 %, at -5
-    /// 7.2 / 0.3 %. So at the default depth a shallow look at -25 held for 3 s STILL summons four
-    /// times in five, and one at -10 almost never does. Today's rule summoned none of these.
+    /// rho 0.7, any off-screen sample advances / inner line -20 (re-measured on the shipped
+    /// rule): at -30 97.5 / 96.3 %, at -25 89.2 / 80.8 %, at -20 68.8 / 48.4 %, at -15 43.0 /
+    /// 16.9 %, at -10 18.6 / 3.2 %, at -5 6.9 / 0.1 %; held for 1 s the shipped rule gives -30
+    /// 45.7 %, -25 23.4 %, -20 8.7 %, -10 0.3 %. So at the default depth a shallow look at -25
+    /// held for 3 s STILL summons four times in five, and one at -10 almost never does. Today's
+    /// rule summoned none of these.
     /// </para>
     /// </summary>
     internal const double AdvanceInsetCapPx = 20;

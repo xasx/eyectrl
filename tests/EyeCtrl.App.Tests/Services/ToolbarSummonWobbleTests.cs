@@ -48,38 +48,110 @@ public class ToolbarSummonWobbleTests
 
     // ── (b) wobble ──
 
+    private const long Step = 50_000;   // 50 ms between samples
+
+    /// <summary>Feeds <paramref name="past"/> (px past the docked edge, negative = on screen) one sample per 50 ms from <paramref name="from"/>; returns the next free timestamp.</summary>
+    private static long Run(ToolbarAutoHideController sut, string edge, long from, params double[] past)
+    {
+        foreach (var v in past)
+        {
+            sut.Feed(Past(edge, v), from);
+            from += Step;
+        }
+        return from;
+    }
+
+    /// <summary><paramref name="value"/> repeated <paramref name="count"/> times.</summary>
+    private static double[] Hold(double value, int count) => Enumerable.Repeat(value, count).ToArray();
+
     [Fact]
     public void AWobbleAcrossTheThreshold_InsideAStartedRun_KeepsItsProgress()
     {
         // Mutation: restore the old "any sample short of the threshold resets" rule → the run is
-        // thrown away at 100 ms, restarts at 300 ms and cannot finish by 401 ms → RED.
+        // thrown away at the -40 sample and the 11 samples cannot finish a fresh one → RED.
         var sut = Hidden(out var vis);
 
-        sut.Feed(At(-100), 0);          // run starts
-        sut.Feed(At(-40), 100_000);     // wobble: back across the threshold, still off-screen
-        sut.Feed(At(10), 200_000);      // wobble: onto the first pixels of the screen
-        sut.Feed(At(-60), 300_000);
+        // 100 px past, 100 px past, then a wobble back across the threshold (still off-screen),
+        // then out again. Every interval is off-screen, so each 50 ms is credited: 350 ms after
+        // the 8th sample, 400 ms on the 9th.
+        Run(sut, "Top", 0, 100, 100, 40, 40, 60, 100, 100, 100);
         Check.That(vis.ShowCalls).IsEqualTo(0);
-        sut.Feed(At(-60), 401_000);     // 401 ms after the START, not after the last dip
-
+        Run(sut, "Top", 8 * Step, 100);
         Check.That(vis.ShowCalls).IsEqualTo(1);
     }
 
     [Fact]
-    public void ADipToJustInsideTheClearMargin_StillKeepsTheRun_AndTheMarginItselfEndsIt()
+    public void ADipOntoTheScreen_FreezesTheRun_ItsProgressSurvivesButDoesNotGrow()
     {
-        // Mutation: ClearReturnMarginPx 30 → 10 reddens the first half; → 60 the second.
+        // Mutation: let on-screen samples advance the run (progress += dt for every kept sample)
+        // → fires 100 ms early → RED; reset the run on the dip (old rule) → never fires → RED.
+        var sut = Hidden(out var vis);
+
+        // 5 samples off-screen: 4 intervals = 200 ms. Two samples in the 0-30 px margin: frozen.
+        var next = Run(sut, "Top", 0, Hold(100, 5));
+        next = Run(sut, "Top", next, -10, -10);
+        // Back out: the first out-sample follows a frozen one, so its interval is not credited;
+        // the next four are (200 ms) -> 400 ms exactly on the fourth.
+        next = Run(sut, "Top", next, 100, 100, 100);
+        Check.That(vis.ShowCalls).IsEqualTo(0);
+        Run(sut, "Top", next, 100, 100);
+        Check.That(vis.ShowCalls).IsEqualTo(1);
+    }
+
+    [Fact]
+    public void ALookAtTheTopRows_NeverCompletesASummon_AndTheRunDiesAfterTheFreezeCap()
+    {
+        // The Midas-touch guard: after a dip past the edge the owner reads the top row (tabs,
+        // title bars). Mutation: advance on on-screen samples, or drop the freeze cap → the
+        // toolbar slides over the tabs (or a stale run completes later) → RED.
+        foreach (var edge in new[] { "Top", "Bottom", "Left", "Right" })
+        {
+            var sut = Hidden(out var vis, edge);
+            var next = Run(sut, edge, 0, Hold(100, 4));       // 150 ms of progress
+            next = Run(sut, edge, next, Hold(-10, 40));       // 2 s looking 10 px inside the edge
+            Check.WithCustomMessage($"{edge}: a look at the edge row completed a summon").That(vis.ShowCalls).IsEqualTo(0);
+            Check.WithCustomMessage($"{edge}: the cue must come down when the frozen run ends").That(vis.CueHides).IsGreaterOrEqualThan(1);
+
+            // The run is dead, not merely paused: a glance out afterwards starts from zero.
+            Run(sut, edge, next, Hold(100, 4));
+            Check.WithCustomMessage($"{edge}: a stale frozen run was completed by a later glance").That(vis.ShowCalls).IsEqualTo(0);
+        }
+    }
+
+    [Fact]
+    public void EachDip_IsMeasuredFromItsOwnStart_NotFromTheFirstOne()
+    {
+        // A long dwell leaves room for two brief dips more than the freeze cap apart; the second
+        // must not inherit the first one's clock. Mutation: never reset the freeze clock → the
+        // second dip looks 600+ ms old and ends the run → RED.
+        var sut = Hidden(out var vis);
+        sut.UpdateTimings(5000, 1500, 50);
+
+        var n = Run(sut, "Top", 0, Hold(100, 3));
+        n = Run(sut, "Top", n, -10, -10);                 // dip 1
+        n = Run(sut, "Top", n, Hold(100, 14));            // 700 ms out
+        n = Run(sut, "Top", n, -10, -10);                 // dip 2, > 400 ms after dip 1
+        Run(sut, "Top", n, Hold(100, 3));
+
+        Check.That(vis.CueHides).IsEqualTo(0);            // the run was never ended
+        Check.That(vis.ShowCalls).IsEqualTo(0);
+    }
+
+    [Fact]
+    public void TheClearMargin_EndsTheRun_AndJustInsideItOnlyFreezesIt()
+    {
+        // Mutation: ClearReturnMarginPx 30 → 10 reddens the "just inside" half; → 60 the "at the
+        // margin" half.
         var keep = Hidden(out var keepVis);
-        keep.Feed(At(-100), 0);
-        keep.Feed(At(ToolbarAutoHideController.ClearReturnMarginPx - 1), 200_000);
-        keep.Feed(At(-100), 401_000);
+        var n = Run(keep, "Top", 0, Hold(100, 3));            // 100 ms of progress
+        n = Run(keep, "Top", n, -(ToolbarAutoHideController.ClearReturnMarginPx - 1));   // frozen, not ended
+        Run(keep, "Top", n, Hold(100, 8));                    // 1 uncredited, then 7 credited: 100 + 350 ms
         Check.That(keepVis.ShowCalls).IsEqualTo(1);
 
         var end = Hidden(out var endVis);
-        end.Feed(At(-100), 0);
-        end.Feed(At(ToolbarAutoHideController.ClearReturnMarginPx), 200_000);  // clearly back
-        end.Feed(At(-100), 300_000);                                           // a NEW run starts here
-        end.Feed(At(-100), 401_000);                                           // only 101 ms old
+        n = Run(end, "Top", 0, Hold(100, 3));
+        n = Run(end, "Top", n, -ToolbarAutoHideController.ClearReturnMarginPx);          // clearly back: ended
+        Run(end, "Top", n, Hold(100, 7));                     // a fresh run: 6 intervals = 300 ms
         Check.That(endVis.ShowCalls).IsEqualTo(0);
     }
 
@@ -90,16 +162,13 @@ public class ToolbarSummonWobbleTests
     [InlineData("Right")]
     public void AClearReturnToScreen_EndsTheRun_OnEveryEdge(string edge)
     {
-        // Mutation: drop the clearly-back test (a run that never ends) → the 401 ms sample fires
-        // the summon from the run that began at 0 → RED, per edge.
+        // Mutation: drop the clearly-back test (the run is only frozen and then capped) → the
+        // later samples complete the first run's progress → RED, per edge.
         var sut = Hidden(out var vis, edge);
 
-        sut.Feed(Past(edge, 100), 0);
-        sut.Feed(Past(edge, 100), 100_000);
-        sut.Feed(Past(edge, -400), 200_000);   // 400 px onto the screen: a real look away
-        sut.Feed(Past(edge, 100), 300_000);    // a fresh run starts
-        sut.Feed(Past(edge, 100), 401_000);
-
+        var n = Run(sut, edge, 0, Hold(100, 4));              // 150 ms of progress
+        n = Run(sut, edge, n, -400);                          // 400 px onto the screen: a real look away
+        Run(sut, edge, n, Hold(100, 8));                      // a fresh run: 7 intervals = 350 ms
         Check.That(vis.ShowCalls).IsEqualTo(0);
     }
 
@@ -112,10 +181,8 @@ public class ToolbarSummonWobbleTests
     {
         var sut = Hidden(out var vis, edge);
 
-        sut.Feed(Past(edge, 100), 0);
-        sut.Feed(Past(edge, 20), 100_000);     // short of the threshold, off-screen
-        sut.Feed(Past(edge, -10), 200_000);    // 10 px on screen
-        sut.Feed(Past(edge, 100), 401_000);
+        // out, short of the threshold (off-screen), 10 px inside (frozen), out again, long enough.
+        Run(sut, edge, 0, 100, 100, 20, -10, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100);
 
         Check.That(vis.ShowCalls).IsEqualTo(1);
     }
@@ -160,9 +227,7 @@ public class ToolbarSummonWobbleTests
         var sut = Hidden(out var vis);
         sut.SetPaused(true);
 
-        sut.Feed(At(-100), 0);
-        sut.Feed(At(-30), 150_000);
-        sut.Feed(At(-100), 401_000);
+        Run(sut, "Top", 0, 100, 100, 30, 100, 100, 100, 100, 100, 100, 100, 100);
 
         Check.That(vis.ShowCalls).IsEqualTo(1);
     }

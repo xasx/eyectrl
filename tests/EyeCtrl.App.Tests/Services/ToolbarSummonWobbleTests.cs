@@ -92,9 +92,9 @@ public class ToolbarSummonWobbleTests
         next = Run(sut, "Top", next, -10, -10);
         // Back out: the first out-sample follows a frozen one, so its interval is not credited;
         // the next four are (200 ms) -> 400 ms exactly on the fourth.
-        next = Run(sut, "Top", next, 100, 100, 100);
+        next = Run(sut, "Top", next, 100, 100, 100, 100);   // 150 ms credited: 350
         Check.That(vis.ShowCalls).IsEqualTo(0);
-        Run(sut, "Top", next, 100, 100);
+        Run(sut, "Top", next, 100);
         Check.That(vis.ShowCalls).IsEqualTo(1);
     }
 
@@ -144,13 +144,13 @@ public class ToolbarSummonWobbleTests
         // margin" half.
         var keep = Hidden(out var keepVis);
         var n = Run(keep, "Top", 0, Hold(100, 3));            // 100 ms of progress
-        n = Run(keep, "Top", n, -(ToolbarAutoHideController.ClearReturnMarginPx - 1));   // frozen, not ended
+        n = Run(keep, "Top", n, -29);   // 29 px inside: frozen, not ended (a literal, so a mutated constant cannot move it)
         Run(keep, "Top", n, Hold(100, 8));                    // 1 uncredited, then 7 credited: 100 + 350 ms
         Check.That(keepVis.ShowCalls).IsEqualTo(1);
 
         var end = Hidden(out var endVis);
         n = Run(end, "Top", 0, Hold(100, 3));
-        n = Run(end, "Top", n, -ToolbarAutoHideController.ClearReturnMarginPx);          // clearly back: ended
+        n = Run(end, "Top", n, -30);   // 30 px inside: clearly back, ended
         Run(end, "Top", n, Hold(100, 7));                     // a fresh run: 6 intervals = 300 ms
         Check.That(endVis.ShowCalls).IsEqualTo(0);
     }

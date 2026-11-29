@@ -1061,6 +1061,15 @@
       "direction"
     ]
   },
+  "overlays.backstage.autoClose.countdown": {
+    "text": "Menu closes in {0} s",
+    "who": "user",
+    "where": "overlays",
+    "fit": "backstageBadge",
+    "args": [
+      "seconds"
+    ]
+  },
   "overlays.backstage.calibrate.description": {
     "text": "Starts EyeCtrl's calibration. This menu closes first.",
     "who": "user",

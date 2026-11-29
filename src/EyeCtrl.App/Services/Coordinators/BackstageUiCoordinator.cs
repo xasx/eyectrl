@@ -1,6 +1,8 @@
 namespace EyeCtrl.App.Services.Coordinators;
 
 using System;
+using System.ComponentModel;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Messaging;
 using EyeCtrl.App.Overlays;
 using EyeCtrl.App.Views;
@@ -38,6 +40,16 @@ using Serilog;
 /// modal owns the screen. Every path — card action, Esc, Close disc, window Closed, or an exception
 /// during the open — runs the same unwind, so a failed open cannot leave a half-held screen.
 /// </para>
+///
+/// <para>
+/// <b>Idle auto-close (Wave D).</b> After 60 s without dwell progress the menu closes itself
+/// through that same <see cref="CloseBackstage"/> unwind (never a parallel teardown), so the
+/// toolbar re-arms, the ring returns and every claim is released exactly as the Close disc does.
+/// The final 10 s of the same 60 s show a countdown; ANY partial dwell progress — a card, a modal
+/// choice or the Close disc — restarts the deadline and cancels the countdown. A confirmation
+/// modal suspends the deadline, and the uninstall hand-off's hide stops it with the presence poll;
+/// both resume with a fresh 60 s. Gaze on empty space is not progress and does not reset it.
+/// </para>
 /// </summary>
 internal sealed class BackstageUiCoordinator : CoordinatorBase
 {
@@ -67,6 +79,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     private SupervisionPresenceRefresher? _presenceRefresher;
     private SupervisionPresenceRefresher? _lastPresenceRefresher;
     private Action? _presenceTick;
+    // Wave D: the idle deadline (headless policy) and the one 1 s DispatcherTimer that polls it.
+    // The window's clock rides the 2 s presence poll; a countdown needs whole seconds.
+    private BackstageIdleClose? _idleClose;
+    private DispatcherTimer? _idleTimer;
+    private DispatcherTimer? _lastIdleTimer;
     private readonly string? _assemblyVersion;
 
     private bool _open;
@@ -155,6 +172,23 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     internal void TickPresenceForTest() => _presenceTick?.Invoke();
 
     /// <summary>
+    /// Test seam: the wall clock the idle policy reads. Set it before <see cref="ShowBackstage"/>:
+    /// the policy captures the delegate at each open. Production is UTC.
+    /// </summary>
+    internal Func<DateTime> IdleClockForTest { get; set; } = static () => DateTime.UtcNow;
+
+    /// <summary>Test seam: one idle tick, exactly what the 1 s timer runs.</summary>
+    internal void TickIdleForTest() => OnIdleTick();
+
+    /// <summary>
+    /// Test seam: whether the idle timer is still running. The stopped instance kept by
+    /// <see cref="StopIdleClose"/> is read too, so a dropped <c>Stop()</c> cannot hide behind a
+    /// nulled field — the same shape as <see cref="PresenceRefresherRunningForTest"/>.
+    /// </summary>
+    internal bool IdleTimerRunningForTest =>
+        _idleTimer?.IsEnabled ?? _lastIdleTimer?.IsEnabled ?? false;
+
+    /// <summary>
     /// Test seam: constructs the window. A test supplies a factory that wraps the real window in
     /// <c>InvisibleTestWindow.Prepare</c>, so the coordinator's own lifecycle can be exercised
     /// without painting a fullscreen surface on the owner's display. Null = production.
@@ -171,6 +205,14 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
             // Production always supplies it (App resolves the DI singleton). A focused test context
             // may omit it; the coordinator then simply never opens rather than throwing at startup.
             Log.Warning("Backstage: no BackstageViewModel was supplied; the menu is disabled for this composition.");
+        }
+        else
+        {
+            // Wave D: any target's bar beginning to fill resets the idle deadline, and a modal
+            // suspends it. The VM is the app-lifetime singleton, so these subscriptions live as
+            // long as the coordinator and are removed in OnDispose.
+            _viewModel.DwellProgress += OnDwellProgress;
+            _viewModel.PropertyChanged += OnBackstageViewModelPropertyChanged;
         }
 
         context.Messenger.Register<BackstageUiCoordinator, BackstageRequestedMessage>(this, (_, _) =>
@@ -192,6 +234,12 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     {
         if (_open)
             UnwindOpening(closeSource: _pendingExitSource ?? StrandingLedger.BackstageSources.Shutdown);
+
+        if (_viewModel is not null)
+        {
+            _viewModel.DwellProgress -= OnDwellProgress;
+            _viewModel.PropertyChanged -= OnBackstageViewModelPropertyChanged;
+        }
 
         // A watch still waiting when the App tears down must not keep a timer (or a Setup mutex
         // read) alive, and must never try to show a window whose owner is gone.
@@ -347,6 +395,54 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     }
 
     private void OnSupervisionStateChanged() => _window?.RefreshStatus();
+
+    /// <summary>
+    /// Wave D: ANY partial dwell — a card, a modal choice or the Close disc — restarts the full
+    /// 60 s and drops the countdown immediately. The view model raises this only for positive
+    /// progress, so a gaze that merely rests on empty space cannot keep the menu alive forever.
+    /// </summary>
+    private void OnDwellProgress(string targetId, double progress)
+    {
+        if (progress <= 0)
+            return;
+
+        _idleClose?.NoteProgress();
+        _window?.SetAutoCloseCountdown(0);
+    }
+
+    /// <summary>
+    /// F2: only a CONFIRMATION suspends the deadline; a one-button notice does not. The
+    /// classification is read from the window's typed <see cref="BackstageWindow.BackstageModal"/>
+    /// state (the VM's <c>ModalId</c> is the enum-derived wire id); the window's modal member is
+    /// set before <c>ShowModal</c> raises the VM event. A confirmation dismissal grants a fresh
+    /// 60 s; a notice dismissal changes nothing (the deadline has been running throughout).
+    /// </summary>
+    private void OnBackstageViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(BackstageViewModel.IsModalOpen) or nameof(BackstageViewModel.ModalId)))
+            return;
+
+        // The menu is closed or its teardown has already stopped the policy: no deadline to touch.
+        // This is also what keeps the app-lifetime handler off the null-window path.
+        if (_idleClose is null)
+            return;
+
+        var confirmationOpen = _viewModel?.IsModalOpen == true
+            && _window?.IsConfirmationModalOpen == true;
+
+        if (confirmationOpen)
+        {
+            _idleClose.Suspend();
+            _window?.SetAutoCloseCountdown(0);
+        }
+        else if (_idleClose.IsSuspended)
+        {
+            // A confirmation was replaced by a notice, or dismissed: leave the suppression state
+            // with a fresh 60 s. A notice that merely opens or closes leaves IsSuspended false and
+            // must not reset the running deadline.
+            _idleClose.Resume();
+        }
+    }
 
     private BackstageStatusView BuildStatus()
     {
@@ -505,8 +601,9 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     /// <summary>
     /// Starts the menu's one 2 s presence refresh. The strip rebuilds only when the supervision
     /// service raises a real change, so it never flaps its pills; the clock rides the same tick
-    /// (a minute-resolution clock needs no second timer, and a second timer would be a second
-    /// thing to leak on teardown).
+    /// (a minute-resolution clock needs no second timer). Wave D adds one separate 1 s idle poll
+    /// because a whole-second countdown cannot ride the 2 s poll; <see cref="StartIdleClose"/> /
+    /// <see cref="StopIdleClose"/> own its lifetime on this same open/restore/hide lifecycle.
     /// </summary>
     private void StartPresenceRefresh()
     {
@@ -520,6 +617,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         _presenceRefresher.Start();
         if (_supervisionToggle is not null)
             _supervisionToggle.StateChanged += OnSupervisionStateChanged;
+
+        // Wave D rides the same open/restore lifecycle: one 1 s poll of the idle policy. Starting
+        // it here is what grants a fresh 60 s after the uninstall hand-off, exactly when the
+        // presence poll itself resumes.
+        StartIdleClose();
     }
 
     /// <summary>Stops the presence refresh, keeping the stopped instance observable to the test seam.</summary>
@@ -533,6 +635,77 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         _presenceRefresher?.Stop();
         _presenceRefresher = null;
         _presenceTick = null;
+
+        // The same hide/close/restore lifecycle: stopping the presence poll also stops the idle
+        // deadline, so the uninstall hand-off and every close path leave no timer ticking.
+        StopIdleClose();
+    }
+
+    /// <summary>
+    /// Creates and starts the one auto-close timer for this visit. The policy is re-created per
+    /// open/restore so the deadline always starts from the moment the menu is (again) on screen.
+    /// </summary>
+    private void StartIdleClose()
+    {
+        StopIdleClose();
+
+        _idleClose = new BackstageIdleClose(IdleClockForTest);
+        _idleClose.Restart();
+
+        var timer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        timer.Tick += OnIdleTimerTick;
+
+        // Keep the live instance for the stop seam; _idleTimer is the one that must be stopped.
+        _lastIdleTimer = timer;
+        _idleTimer = timer;
+        timer.Start();
+    }
+
+    /// <summary>
+    /// Stops the idle timer and drops the policy. Keeps the stopped timer observable so
+    /// <see cref="IdleTimerRunningForTest"/> can fail if a future edit misses <c>Stop()</c>.
+    /// </summary>
+    private void StopIdleClose()
+    {
+        _lastIdleTimer = _idleTimer;
+        if (_idleTimer is not null)
+        {
+            _idleTimer.Stop();
+            _idleTimer.Tick -= OnIdleTimerTick;
+        }
+
+        _idleTimer = null;
+        _idleClose = null;
+        _window?.SetAutoCloseCountdown(0);
+    }
+
+    private void OnIdleTimerTick(object? sender, EventArgs e) => OnIdleTick();
+
+    /// <summary>
+    /// The one decision point. No countdown while the policy is suspended; at the deadline it
+    /// closes through <see cref="CloseBackstage"/> — the Close disc's own path — so the shared
+    /// unwind and <see cref="ReleaseBackstageClaims"/> run unchanged.
+    /// </summary>
+    private void OnIdleTick()
+    {
+        var idle = _idleClose;
+        if (idle is null)
+            return;
+
+        var tick = idle.Tick();
+        if (tick.ShouldClose)
+        {
+            Log.Information(
+                "Backstage auto-closed after {Seconds}s without dwell progress",
+                (int)BackstageIdleClose.IdleTimeout.TotalSeconds);
+            CloseBackstage(StrandingLedger.BackstageSources.AutoClose);
+            return;
+        }
+
+        _window?.SetAutoCloseCountdown(tick.CountdownSeconds);
     }
 
     /// <summary>

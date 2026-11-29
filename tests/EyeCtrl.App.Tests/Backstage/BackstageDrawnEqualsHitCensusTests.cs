@@ -58,6 +58,27 @@ using EyeCtrl.ViewModels.Messages;
 /// </para>
 ///
 /// <para>
+/// <b>⚠️ LOAD-BEARING — the no-push property (review 01 F3, measured).</b> If the harness ever
+/// pushed positions between a state change and a read, the census would compare a computation to
+/// itself and pass over every defect. Measured on this file: R1 (a 210 DIP header growth queued at
+/// Loaded AFTER the position pass) is <b>RED ×3</b> — the three main-surface tests; R1 plus one
+/// <c>UpdatePositions()</c> at the four read sites is <b>GREEN ×4</b>, and that pump takes BOTH real
+/// paused REDs with it. The delta is exactly the push this harness does not make. A future edit
+/// that adds a push at a read site re-creates the tautology silently; the two marker comments at
+/// <see cref="CensusHarness.Settle"/> and above are where that edit would show up.
+/// </para>
+///
+/// <para>
+/// <b>Modal coverage boundary (review 01 F5).</b> The modal rows pin the drawn rectangle at
+/// REGISTRATION — the B8 contract: a rectangular target with the real half-extents, never the
+/// circular fallback. No modal row drives a state change after the modal opens, so modal
+/// <i>staleness</i> is uncovered by construction. That is not a live hazard today:
+/// <c>ModalOverlay</c> is a full-window sibling of the content and <c>ModalCard</c> is centred, so
+/// header growth does not move the choices, and a DPI change re-pushes. Revisit this sentence if
+/// anything inside <c>ModalCard</c> can change size while a modal is open.
+/// </para>
+///
+/// <para>
 /// Every test goes through <see cref="InvisibleTestWindow.Prepare"/>, so the owner's gaze is never
 /// seized by a test window.
 /// </para>
@@ -138,15 +159,22 @@ public class BackstageDrawnEqualsHitCensusTests
         }
 
         /// <summary>
-        /// Runs the dispatcher's OWN queued work to quiescence: production's open-path
+        /// ⚠️ LOAD-BEARING — "deliberately not a position push" (review 01 F3, measured). Runs the
+        /// dispatcher's OWN queued work to quiescence: production's open-path
         /// <c>UpdatePositions</c>, any probe rebuild it dispatched, and the layout pass those
-        /// trigger. It is deliberately not a position push — nothing in this helper calls
-        /// <c>UpdatePositions</c>. Every row calls it BEFORE it changes the state: draining a
-        /// pending open-path pass after a broken rebuild would repair a mutant, and draining it
-        /// before is what makes the row honest.
+        /// trigger. Nothing in this helper calls <c>UpdatePositions</c>. Every row calls it BEFORE
+        /// it changes the state: draining a pending open-path pass after a broken rebuild would
+        /// repair a mutant, and draining it before is what makes the row honest. Measured: one
+        /// <c>UpdatePositions()</c> added at the four read sites turns a 210 DIP stale-registration
+        /// mutant (RED ×3) AND both real paused REDs GREEN ×4.
+        /// <para>
+        /// Drains the WINDOW's dispatcher, not <c>Dispatcher.CurrentDispatcher</c>, so a harness
+        /// that ever built the window on another thread cannot silently drain an empty queue and
+        /// take M1's teeth with it (review 01 F7).
+        /// </para>
         /// </summary>
         public void Settle() =>
-            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
 
         /// <summary>
         /// Completes the update probe on the caller's thread, then lets production's own rebuild
@@ -291,6 +319,14 @@ public class BackstageDrawnEqualsHitCensusTests
         h.Settle();
         h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
 
+        // ⚠️ Review 01 F1: this is the guard that must survive the Wave D merge. On that base
+        // PausedBadgeHost has no Visibility and is never written, and ApplyPausedBadge flips the
+        // BADGE between Visible and Hidden (always laid out), so the two view-level guards below
+        // become constant-true. The VM state is the only one that still proves the paused path ran.
+        Check.WithCustomMessage(
+                $"{state}: the VM never entered the paused state, so the row would be vacuous")
+            .That(h.ViewModel.PausedIndicatorVisible).IsTrue();
+
         var host = (ContentControl)h.Window.FindName("PausedBadgeHost");
         Check.WithCustomMessage($"{state}: the paused badge was not shown, so the row would be vacuous")
             .That(host.Visibility).IsEqualTo(Visibility.Visible);
@@ -329,6 +365,7 @@ public class BackstageDrawnEqualsHitCensusTests
     public void EveryModal_EveryChoice_DrawsWhatItHits()
     {
         var covered = new HashSet<string>(StringComparer.Ordinal);
+        var coveredModalIds = new HashSet<string>(StringComparer.Ordinal);
 
         var rows = new (string State, string ModalId, Func<FakeGateways?> Gateways, Action<CensusHarness> Drive)[]
         {
@@ -379,6 +416,7 @@ public class BackstageDrawnEqualsHitCensusTests
             drive(h);
             h.Window.UpdateLayout();
 
+            coveredModalIds.Add(modalId);
             Check.WithCustomMessage($"{state}: the surface is not in that modal state (ModalId={h.ViewModel.ModalId})")
                 .That(h.ViewModel.ModalId).IsEqualTo(modalId);
 
@@ -402,18 +440,42 @@ public class BackstageDrawnEqualsHitCensusTests
                 + string.Join(", ", uncovered)
                 + ". Add the modal to the table above.")
             .That(uncovered).IsEmpty();
+
+        // Review 01 F4: choices alone cannot see a new MODAL STATE. Five of the eight modals are
+        // built from CancelChoiceId plus an existing yes-id, so a new confirmation in that shape
+        // adds no new choice id. Key the half on the modal ids as well.
+        var modalIds = ModalIdsFromCode().ToList();
+        Check.WithCustomMessage(
+                "The code enumeration found no Backstage modal id at all: this staleness half would "
+                + "be vacuous.")
+            .That(modalIds).Not.IsEmpty();
+        var uncoveredModalIds = modalIds
+            .Where(id => !coveredModalIds.Contains(id))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+        Check.WithCustomMessage(
+                "Backstage modal id(s) exist in code but no census row opens them: "
+                + string.Join(", ", uncoveredModalIds)
+                + ". A new modal built from CancelChoiceId plus an existing yes-id adds no new "
+                + "choice id, so the choice half cannot see it — add a row to the table above.")
+            .That(uncoveredModalIds).IsEmpty();
     }
 
     /// <summary>
     /// Wave D's auto-close countdown pill is not in this base (<c>feat/backstage-wd-auto-close</c>
     /// is unpushed and in review). The row is written anyway so the state cannot be silently
-    /// dropped: it skips by name while the pill is absent, and asserts the same drawn-equals-hit
-    /// invariant once a Wave D rebase gives it something to drive.
+    /// dropped: it skips by name while the pill is absent.
     /// <para>
-    /// On that branch, extend this row to drive the VM's real countdown state rather than forcing
-    /// Visibility: forcing it is stricter than production (it bypasses whatever re-push Wave D
-    /// added), which is the right default for a placeholder row but not a substitute for driving
-    /// the shipped path.
+    /// ⚠️ <b>MERGE-TIME — do NOT trust this row's green until it is rewritten (review 01 F2).</b>
+    /// The selector is <c>Name.Contains("AutoClose")</c> and it is case-sensitive. On Wave D the
+    /// state-bearing field is <c>_autoCloseBadge</c> (<c>"autoClose"</c>) and does NOT match; the
+    /// only matching <see cref="FrameworkElement"/> is the reserved <c>AutoCloseBadgeHost</c> slot,
+    /// which is always Visible and always laid out. Forcing Visible on it is a no-op, so after the
+    /// merge this row would pass trivially over a surface where the pill was never shown — a
+    /// permanently green row named for a state it never enters, which is the silently-dropped row
+    /// the ticket forbade. On the merge base, drive the real path
+    /// (<c>SetAutoCloseCountdown(n)</c>) and make the row non-vacuous with
+    /// <c>AutoCloseCountdownSecondsForTest != 0</c> plus the badge's own Visibility.
     /// </para>
     /// </summary>
     [StaFact]
@@ -508,13 +570,12 @@ public class BackstageDrawnEqualsHitCensusTests
                     : CardMismatches(state, id, target, face));
         }
 
-        // ⚠️ LOAD-BEARING — M2 (the Wave D F1 mechanism: a drawn face that slid out from under
-        // its own hit rect while the registration stayed put). This single assertion IS the
-        // census: with it removed, a header growth after the position push sails straight through.
-        // It is only meaningful because the harness never calls UpdatePositions — the registered
-        // rects above are whatever production itself last pushed, and the drawn rects are read
-        // from the live tree afterwards, so the two numbers are independently derived.
-        // Measured: with this assertion removed, M2 goes GREEN.
+        // The census's one assertion. Its teeth are NOT in this line by itself — removing it
+        // greens every mutant alike, which is why the load-bearing property is documented where it
+        // lives: the class summary's "no-push" paragraph and CensusHarness.Settle. Those carry the
+        // measured R1 → RED ×3 / R1+push → GREEN ×4 pair (review 01 F3). This assertion only means
+        // something because the registered rects above are whatever production itself last pushed,
+        // and the drawn rects are read from the live tree afterwards.
         Check.WithCustomMessage(
                 "Backstage drawn-vs-hit mismatch(es):\n  " + string.Join("\n  ", mismatches))
             .That(mismatches).IsEmpty();
@@ -533,6 +594,10 @@ public class BackstageDrawnEqualsHitCensusTests
         }
         else if (target.Bounds.Value != drawn)
         {
+            // Exact equality, deliberately: production's registration and this read both call
+            // PointToScreen(0, 0) and PointToScreen(ActualWidth, ActualHeight) on the SAME element,
+            // so the four doubles are bit-identical. The close disc needs an epsilon — see
+            // NearlyEqual.
             yield return
                 $"{state}: card '{id}' — registered bounds [{Px(target.Bounds.Value)}] do not equal the "
                 + $"drawn face [{Px(drawn)}]. A gaze on the drawn face would not hit the target.";
@@ -597,6 +662,12 @@ public class BackstageDrawnEqualsHitCensusTests
     /// <summary>Physical screen pixels, unit on the value.</summary>
     private static string Px(double value) => $"{value}px";
 
+    /// <summary>
+    /// The close disc's epsilon. Unlike a card, its two numbers come from DIFFERENT elements and
+    /// different arithmetic: the registration takes <c>CloseHost</c>'s centre, while this read
+    /// takes the mid-point of the drawn <see cref="Ellipse"/>'s own rectangle. The halves can
+    /// round differently, so 1e-6 is a floating-point guard, not a tolerance for real drift.
+    /// </summary>
     private static bool NearlyEqual(double a, double b) => Math.Abs(a - b) <= 1e-6;
 
     // ── Live visual tree ─────────────────────────────────────────────────────────────────────
@@ -682,6 +753,17 @@ public class BackstageDrawnEqualsHitCensusTests
             .Select(pair => pair.Value)
             .Concat(RestartNotices.InProgressChoices(UiLanguage.English).Select(choice => choice.Id))
             .Concat(RestartNotices.RefusedChoices(UiLanguage.English).Select(choice => choice.Id))
+            .Distinct(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Every Backstage modal id the code can open: the <c>*ModalId</c> constants on the window.
+    /// Keyed separately from the choice ids because a new modal built from <c>CancelChoiceId</c>
+    /// plus an existing yes-id adds no new choice id (review 01 F4).
+    /// </summary>
+    private static IEnumerable<string> ModalIdsFromCode() =>
+        StringConstants(typeof(BackstageWindow))
+            .Where(pair => pair.Name.EndsWith("ModalId", StringComparison.Ordinal))
+            .Select(pair => pair.Value)
             .Distinct(StringComparer.Ordinal);
 
     private static IEnumerable<(string Name, string Value)> StringConstants(Type type) =>

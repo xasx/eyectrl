@@ -1,0 +1,691 @@
+namespace EyeCtrl.App.Tests.Backstage;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.Messaging;
+using EyeCtrl.App.Overlays;
+using EyeCtrl.App.Services;
+using EyeCtrl.App.Tests.Fixtures;
+using EyeCtrl.App.Views;
+using EyeCtrl.Core.Enums;
+using EyeCtrl.Core.Models;
+using EyeCtrl.Core.Processing;
+using EyeCtrl.Core.Services;
+using EyeCtrl.Core.Settings;
+using EyeCtrl.ViewModels;
+using EyeCtrl.ViewModels.Messages;
+
+/// <summary>
+/// Ticket 06's drawn-equals-hit census: for EVERY Backstage dwell target, in EVERY state the
+/// surface can be in, the geometry the owner's eye sees is the geometry the dwell detector will
+/// hit-test. A control that is drawn but not gazeable is a control that does not exist for an
+/// owner who drives this PC solely by eye-tracking.
+///
+/// <para>
+/// <b>The shape that gives this teeth.</b> Drive the state change → settle layout → read the LIVE
+/// visual tree (<c>PointToScreen</c>) → compare against what is ALREADY registered, with
+/// <b>no position push in between</b>. That last clause is the whole test: both shipped defects
+/// (Ticket 04 F1's 0×0 install cards, Wave D F1's 72 px stale card rects) were in <i>when</i>
+/// <see cref="BackstageWindow.UpdatePositions"/> ran relative to layout, not in what it computed.
+/// A census that calls <c>UpdatePositions()</c> and then compares <c>face.Root.PointToScreen(...)</c>
+/// to <c>target.Bounds</c> is comparing a computation to itself and passes over every defect.
+/// </para>
+///
+/// <para>
+/// <b>Two forbidden helpers.</b> No <c>CentreOf(target)</c> (sampling a target against its own
+/// centre is true by construction — Wave D F1 exactly), and no <c>RectInWindow</c>
+/// (<c>TransformToAncestor(window)</c> is window-relative; <see cref="DwellTarget.Bounds"/> is a
+/// screen <see cref="PhysicalRect"/>, and normalising one into the other until they agree lands
+/// back at the first failure mode). Every drawn number here comes from <c>PointToScreen</c>.
+/// </para>
+///
+/// <para>
+/// <b>The queue trap, and which side of the state change to drain it on.</b> The open path queues
+/// its own <c>UpdatePositions</c> at Loaded priority (<c>ShowSession</c>), and the install rebuild
+/// queues another. Each row drains that queue BEFORE it changes the state (see
+/// <see cref="CensusHarness.Settle"/>). Draining it AFTER the change is the trap: the probe rebuild
+/// is dispatched at Normal priority, which outranks Loaded, so a still-pending open-path pass runs
+/// after a broken rebuild and repairs it — the exact mechanism that made Ticket 04 F1 invisible.
+/// This harness NEVER calls <see cref="BackstageWindow.UpdatePositions"/> itself, so no row can
+/// refresh the registration it is judging.
+/// </para>
+///
+/// <para>
+/// Every test goes through <see cref="InvisibleTestWindow.Prepare"/>, so the owner's gaze is never
+/// seized by a test window.
+/// </para>
+/// </summary>
+[Collection("WpfApplication")]
+public class BackstageDrawnEqualsHitCensusTests
+{
+    private const string CardAutomationPrefix = "Backstage_Card_";
+    private const string ChoiceAutomationPrefix = "Backstage_Choice_";
+    private const string InstallPlaceholderAutomationId = "Backstage_InstallPlaceholder";
+
+    private static readonly SetupUpdateOffer Offer =
+        new(@"C:\inbox\2.0.0", @"C:\inbox\2.0.0\EyeCtrl.Setup.exe", "2.0.0", "1.0.0");
+
+    private sealed class FakeGateways : ISetupGateways
+    {
+        public bool Installed { get; set; } = true;
+        public bool PreviousAvailable { get; set; }
+        public string? PreviousVersion { get; set; } = "1.0.0";
+        public bool PolicyBlocks { get; set; }
+        public SetupUpdateOffer? UpdateOffer { get; set; }
+        public bool UpdateOfferPending { get; set; }
+        public Action? WhenDone { get; private set; }
+        public SetupHandoffStart UpdateHandoffResult { get; set; } = SetupHandoffStart.Started;
+
+        public void BeginUpdateOfferProbe(Action whenDone) => WhenDone = whenDone;
+
+        public SetupHandoffStart StartUpdateHandoff(SetupUpdateOffer offer) => UpdateHandoffResult;
+
+        public SetupHandoffStart StartRollbackHandoff() => SetupHandoffStart.Started;
+
+        public SetupHandoffStart StartUninstallHandoff() => SetupHandoffStart.Started;
+    }
+
+    /// <summary>
+    /// A real (invisible) Backstage window driven exactly as production drives it: Configure,
+    /// ShowBackstage, then each row drains the dispatcher's own queued work. The harness NEVER
+    /// calls <see cref="BackstageWindow.UpdatePositions"/> — a test-initiated push after a state
+    /// change would repair the registration the census is about.
+    /// </summary>
+    private sealed class CensusHarness : IDisposable
+    {
+        public WeakReferenceMessenger Messenger { get; } = new();
+        public EyeCtrlSettings Settings { get; } = new();
+        public BackstageViewModel ViewModel { get; }
+        public BackstageWindow Window { get; }
+        public FakeGateways? Gateways { get; }
+        public bool OfferSupervisor { get; set; }
+
+        public CensusHarness(FakeGateways? gateways = null)
+        {
+            WpfApplicationGate.EnsureApplicationWithTokens();
+            Gateways = gateways;
+            ViewModel = new BackstageViewModel(Messenger, Settings);
+            Window = InvisibleTestWindow.Prepare(new BackstageWindow());
+            Window.Configure(
+                Messenger,
+                ViewModel,
+                () => new BackstageStatusView(
+                    new BackstageStatusSnapshot("Version 1.0", "Installed · Standard", "Supervisor connected"),
+                    ShowSupervisor: true),
+                () => OfferSupervisor,
+                () => { },
+                _ => { },
+                () => UiLanguage.English,
+                gateways,
+                uninstallHandoff: null,
+                isPaused: () => false);
+            Window.ShowBackstage();
+
+            // The app's startup step, mirrored here: DpiHelper must carry the scale of the REAL
+            // presentation source, or the close disc's registered radius (DpiHelper-derived) and
+            // its drawn radius (PointToScreen) are numbers from two different scales on a 200 %
+            // display. This does not touch any registration; both sides stay independently derived.
+            var source = PresentationSource.FromVisual(Window);
+            if (source?.CompositionTarget is { } target)
+                DpiHelper.Initialize(target.TransformToDevice.M11, target.TransformToDevice.M22);
+        }
+
+        /// <summary>
+        /// Runs the dispatcher's OWN queued work to quiescence: production's open-path
+        /// <c>UpdatePositions</c>, any probe rebuild it dispatched, and the layout pass those
+        /// trigger. It is deliberately not a position push — nothing in this helper calls
+        /// <c>UpdatePositions</c>. Every row calls it BEFORE it changes the state: draining a
+        /// pending open-path pass after a broken rebuild would repair a mutant, and draining it
+        /// before is what makes the row honest.
+        /// </summary>
+        public void Settle() =>
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+
+        /// <summary>
+        /// Completes the update probe on the caller's thread, then lets production's own rebuild
+        /// and the position pass it queues run. Callers MUST have settled the open path first, or
+        /// its pending pass repairs a broken registration (see the queue-trap note on the class).
+        /// </summary>
+        public void CompleteProbe()
+        {
+            Check.WithCustomMessage("CompleteProbe was called on a harness with no probe to complete.")
+                .That(Gateways?.WhenDone).IsNotNull();
+            Gateways!.WhenDone!.Invoke();
+            Settle();
+        }
+
+        public void Dispose()
+        {
+            Window.HideBackstage();
+            ViewModel.Dispose();
+        }
+    }
+
+    // ── The census ────────────────────────────────────────────────────────────────────────────
+
+    [StaFact]
+    public void EveryCardAndTheCloseDisc_InEveryMainSurfaceState_DrawsWhatItHits()
+    {
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+
+        // Plain: nothing extra shown, dev build (no install row at all).
+        using (var h = new CensusHarness())
+        {
+            h.Settle();
+            Check.WithCustomMessage("plain: the dev build must not draw the install section")
+                .That(h.Window.InstallSectionVisible).IsFalse();
+            AssertSurface("plain", h, DrawMainFaces(h.Window), covered);
+        }
+
+        // Install row present, BEFORE the probe completes: the same-height non-interactive
+        // placeholder stands in for Update; only Rollback and Uninstall are live targets.
+        using (var h = new CensusHarness(new FakeGateways
+               {
+                   Installed = true,
+                   UpdateOfferPending = true,
+                   PreviousAvailable = true,
+               }))
+        {
+            h.Settle();
+            Check.WithCustomMessage("install row before the probe: Uninstall card was not drawn")
+                .That(h.Window.CardFace(BackstageViewModel.UninstallCardId)).IsNotNull();
+            Check.WithCustomMessage("install row before the probe: the Update placeholder was not drawn")
+                .That(InstallPlaceholder(h.Window)).IsNotNull();
+            AssertSurface("install row before the probe", h, DrawMainFaces(h.Window), covered);
+        }
+
+        // Install row present, AFTER the probe completes — the Ticket 04 F1 state.
+        using (var h = new CensusHarness(new FakeGateways
+               {
+                   Installed = true,
+                   UpdateOfferPending = true,
+                   PreviousAvailable = true,
+               }))
+        {
+            // ⚠️ LOAD-BEARING — M1 (Ticket 04 F1), and the one pump whose removal flips it.
+            // Drain the open path's queued Loaded UpdatePositions BEFORE the probe completes.
+            // The probe rebuild is dispatched at Normal priority, which outranks Loaded: without
+            // this line, a synchronous 0×0 registration inside the rebuild runs first and this
+            // still-pending pass then computes the rebuilt faces' live rectangles and REPAIRS it.
+            // Measured: with this line removed, M1 goes GREEN.
+            h.Settle();
+
+            h.Gateways!.UpdateOffer = Offer;
+            h.Gateways.UpdateOfferPending = false;
+            h.CompleteProbe();
+
+            Check.WithCustomMessage("install row after the probe: the Update card was not drawn")
+                .That(h.Window.CardFace(BackstageViewModel.UpdateCardId)).IsNotNull();
+            Check.WithCustomMessage("install row after the probe: the Rollback card was not drawn")
+                .That(h.Window.CardFace(BackstageViewModel.RollbackCardId)).IsNotNull();
+            Check.WithCustomMessage("install row after the probe: the Uninstall card was not drawn")
+                .That(h.Window.CardFace(BackstageViewModel.UninstallCardId)).IsNotNull();
+            AssertSurface("install row after the probe", h, DrawMainFaces(h.Window), covered);
+        }
+
+        // The staleness half: a new Backstage card id must fail here BY NAME until a state above
+        // covers it. Enumerated from the compiled constants, not from a hand-kept list.
+        var targetIds = TargetIdsFromCode().ToList();
+        Check.WithCustomMessage(
+                "The code enumeration found no Backstage card id at all: this staleness half would "
+                + "be vacuous. Check the constant names the reflection reads.")
+            .That(targetIds).Not.IsEmpty();
+        var uncovered = targetIds
+            .Where(id => !covered.Contains(id))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+        Check.WithCustomMessage(
+                "Backstage target id(s) exist in code but no census state covers them: "
+                + string.Join(", ", uncovered)
+                + ". Add a state to this census that draws and registers them — a hand-kept "
+                + "allow-list is the vacuous guard this half exists to replace.")
+            .That(uncovered).IsEmpty();
+    }
+
+    /// <summary>
+    /// The paused badge grows the header row AFTER the open path's position pass, which is the
+    /// same class of staleness as Wave D F1 — a drawn face that slid out from under its own hit
+    /// rect. It is a separate row so a RED here names this state on its own, and so the main
+    /// surface rows above stay individually diagnosable.
+    /// <para>
+    /// This is the dev-build shape (three session cards + close disc). The owner's build is the
+    /// installed one, and its three install cards sit BELOW the header too, so they shift with
+    /// everything else — that cell is pinned separately by
+    /// <see cref="PausedBadge_WithTheFullInstallRow_Shown_DrawsWhatItHits"/>. Both rows are expected
+    /// to go green together when the Wave D fix (a reserved header slot that does not grow) lands
+    /// and this branch rebases onto it.
+    /// </para>
+    /// </summary>
+    [StaFact]
+    public void PausedBadge_Shown_DrawsWhatItHits() =>
+        AssertPausedBadgeState("paused badge shown", gateways: null);
+
+    /// <summary>
+    /// The paused cell on the OWNER'S build: an installed build drawing the full install row
+    /// (Update, Rollback, Uninstall), so all seven main-surface targets are on screen when the
+    /// badge grows the header. Those three cards are below the header row, so they move with it;
+    /// leaving this out would leave the one combination the owner actually meets covered in
+    /// theory but not in fact.
+    /// </summary>
+    [StaFact]
+    public void PausedBadge_WithTheFullInstallRow_Shown_DrawsWhatItHits() =>
+        AssertPausedBadgeState(
+            "paused badge shown (installed, full install row)",
+            new FakeGateways
+            {
+                Installed = true,
+                UpdateOffer = Offer,
+                PreviousAvailable = true,
+            });
+
+    private static void AssertPausedBadgeState(string state, FakeGateways? gateways)
+    {
+        using var h = new CensusHarness(gateways);
+        h.Settle();
+        h.Messenger.Send(new GazeCursorMovedMessage(new PhysicalPoint(10, 10), 0) { IsPaused = true });
+
+        var host = (ContentControl)h.Window.FindName("PausedBadgeHost");
+        Check.WithCustomMessage($"{state}: the paused badge was not shown, so the row would be vacuous")
+            .That(host.Visibility).IsEqualTo(Visibility.Visible);
+
+        // Settle LAYOUT only. There is no pending position pass to run here (Settle above drained
+        // the open path), and running one now would be the forbidden repair.
+        h.Window.UpdateLayout();
+
+        var badge = (FrameworkElement)host.Content;
+        Check.WithCustomMessage(
+                $"{state}: the paused badge drew zero height (ActualHeight={badge.ActualHeight} DIP): the "
+                + "state cannot move the header, so the row would be vacuous.")
+            .That(badge.ActualHeight).IsStrictlyGreaterThan(0);
+
+        var drawn = DrawMainFaces(h.Window);
+        // The installed cell must actually draw the row it claims, or it would collapse into the
+        // dev cell and prove nothing about the cards below the header.
+        if (gateways is not null)
+        {
+            foreach (var cardId in new[]
+                     {
+                         BackstageViewModel.UpdateCardId,
+                         BackstageViewModel.RollbackCardId,
+                         BackstageViewModel.UninstallCardId,
+                     })
+            {
+                Check.WithCustomMessage($"{state}: the full install row was not drawn ({cardId} missing)")
+                    .That(drawn.ContainsKey(cardId)).IsTrue();
+            }
+        }
+
+        AssertSurface(state, h, drawn, new HashSet<string>(StringComparer.Ordinal));
+    }
+
+    [StaFact]
+    public void EveryModal_EveryChoice_DrawsWhatItHits()
+    {
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+
+        var rows = new (string State, string ModalId, Func<FakeGateways?> Gateways, Action<CensusHarness> Drive)[]
+        {
+            ("modal: quit confirm", BackstageWindow.QuitModalId, () => null,
+                h => h.ViewModel.ActivateForMouse(BackstageViewModel.QuitCardId)),
+            ("modal: restart confirm (two choices)", BackstageWindow.RestartModalId, () => null,
+                h => h.ViewModel.ActivateForMouse(BackstageViewModel.RestartCardId)),
+            ("modal: restart confirm (three choices)", BackstageWindow.RestartModalId, () => null,
+                h =>
+                {
+                    h.OfferSupervisor = true;
+                    h.ViewModel.ActivateForMouse(BackstageViewModel.RestartCardId);
+                }),
+            ("modal: restart in progress", BackstageWindow.RestartInProgressModalId, () => null,
+                h => h.Messenger.Send(new RestartInProgressMessage())),
+            ("modal: restart refused", BackstageWindow.RestartRefusedModalId, () => null,
+                h => h.Messenger.Send(new RestartUnavailableMessage("census reason"))),
+            ("modal: update confirm", BackstageWindow.UpdateModalId,
+                () => new FakeGateways { Installed = true, UpdateOffer = Offer },
+                h => h.ViewModel.ActivateForMouse(BackstageViewModel.UpdateCardId)),
+            ("modal: rollback confirm", BackstageWindow.RollbackModalId,
+                () => new FakeGateways { Installed = true, PreviousAvailable = true },
+                h => h.ViewModel.ActivateForMouse(BackstageViewModel.RollbackCardId)),
+            ("modal: uninstall confirm", BackstageWindow.UninstallModalId,
+                () => new FakeGateways { Installed = true },
+                h => h.ViewModel.ActivateForMouse(BackstageViewModel.UninstallCardId)),
+            ("modal: install failed", BackstageWindow.InstallFailedModalId,
+                () => new FakeGateways
+                {
+                    Installed = true,
+                    UpdateOffer = Offer,
+                    UpdateHandoffResult = SetupHandoffStart.Failed,
+                },
+                h =>
+                {
+                    h.ViewModel.ActivateForMouse(BackstageViewModel.UpdateCardId);
+                    h.ViewModel.ActivateForMouse(BackstageWindow.UpdateInstallChoiceId);
+                }),
+        };
+
+        foreach (var (state, modalId, gateways, drive) in rows)
+        {
+            using var h = new CensusHarness(gateways());
+            // Drain production's open-path pass before the state change. The modal's own
+            // registration is synchronous (OpenModal → UpdateLayout → UpdateModalChoicePositions),
+            // so nothing here refreshes it afterwards.
+            h.Settle();
+            drive(h);
+            h.Window.UpdateLayout();
+
+            Check.WithCustomMessage($"{state}: the surface is not in that modal state (ModalId={h.ViewModel.ModalId})")
+                .That(h.ViewModel.ModalId).IsEqualTo(modalId);
+
+            var drawn = DrawModalChoices(h.Window);
+            Check.WithCustomMessage($"{state}: the modal draws no choice, so the row would be vacuous")
+                .That(drawn).Not.IsEmpty();
+            AssertSurface(state, h, drawn, covered);
+        }
+
+        var choiceIds = ChoiceIdsFromCode().ToList();
+        Check.WithCustomMessage(
+                "The code enumeration found no Backstage modal choice id at all: this staleness half "
+                + "would be vacuous.")
+            .That(choiceIds).Not.IsEmpty();
+        var uncovered = choiceIds
+            .Where(id => !covered.Contains(id))
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+        Check.WithCustomMessage(
+                "Backstage modal choice id(s) exist in code but no census modal state covers them: "
+                + string.Join(", ", uncovered)
+                + ". Add the modal to the table above.")
+            .That(uncovered).IsEmpty();
+    }
+
+    /// <summary>
+    /// Wave D's auto-close countdown pill is not in this base (<c>feat/backstage-wd-auto-close</c>
+    /// is unpushed and in review). The row is written anyway so the state cannot be silently
+    /// dropped: it skips by name while the pill is absent, and asserts the same drawn-equals-hit
+    /// invariant once a Wave D rebase gives it something to drive.
+    /// <para>
+    /// On that branch, extend this row to drive the VM's real countdown state rather than forcing
+    /// Visibility: forcing it is stricter than production (it bypasses whatever re-push Wave D
+    /// added), which is the right default for a placeholder row but not a substitute for driving
+    /// the shipped path.
+    /// </para>
+    /// </summary>
+    [StaFact]
+    public void AutoCloseCountdownPillState_IsCovered_WhenTheWaveDPillExists()
+    {
+        var pillMember = typeof(BackstageWindow)
+            .GetMembers(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(m => m.Name.Contains("AutoClose", StringComparison.Ordinal))
+            .ToList();
+
+        if (pillMember.Count == 0)
+        {
+            Assert.Skip(
+                "Wave D's auto-close countdown pill is absent from this base: the state row is "
+                + "written but cannot be driven here (feat/backstage-wd-auto-close is unpushed).");
+        }
+
+        using var h = new CensusHarness();
+        h.Settle();
+
+        var pill = pillMember
+            .Select(m => m switch
+            {
+                FieldInfo field => field.GetValue(h.Window),
+                PropertyInfo property => property.GetValue(h.Window),
+                _ => null,
+            })
+            .OfType<FrameworkElement>()
+            .FirstOrDefault();
+
+        Check.WithCustomMessage(
+                "A Wave D auto-close member exists but the census cannot reach it as a "
+                + "FrameworkElement: extend this row to drive the real pill state instead of "
+                + "allowing the state to ship uncovered.")
+            .That(pill).IsNotNull();
+
+        pill!.Visibility = Visibility.Visible;
+        h.Window.UpdateLayout();
+        Check.WithCustomMessage(
+                $"The countdown pill drew zero height (ActualHeight={pill.ActualHeight} DIP): the state "
+                + "row would be vacuous.")
+            .That(pill.ActualHeight).IsStrictlyGreaterThan(0);
+
+        AssertSurface("auto-close countdown pill shown", h, DrawMainFaces(h.Window),
+            new HashSet<string>(StringComparer.Ordinal));
+    }
+
+    // ── Assertions ────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The whole census for one surface state: every registered target has a drawn face, every
+    /// drawn face has a registered target, and each pair's geometry agrees. Mismatches are
+    /// COLLECTED so one RED names every target in the state, not just the first one NFluent met.
+    /// </summary>
+    private static void AssertSurface(
+        string state,
+        CensusHarness h,
+        IReadOnlyDictionary<string, FrameworkElement> drawn,
+        HashSet<string> covered)
+    {
+        var registered = h.ViewModel.DetectorForTest.Targets
+            .ToDictionary(t => t.Id, StringComparer.Ordinal);
+        var mismatches = new List<string>();
+
+        foreach (var id in registered.Keys
+                     .Where(id => !drawn.ContainsKey(id))
+                     .OrderBy(id => id, StringComparer.Ordinal))
+        {
+            mismatches.Add(
+                $"{state}: target '{id}' is registered but has no drawn face on screen — a hit "
+                + "area the owner cannot see.");
+        }
+
+        foreach (var id in drawn.Keys
+                     .Where(id => !registered.ContainsKey(id))
+                     .OrderBy(id => id, StringComparer.Ordinal))
+        {
+            mismatches.Add(
+                $"{state}: drawn face '{id}' has no registered dwell target — drawn does not mean "
+                + "reachable.");
+        }
+
+        foreach (var (id, face) in drawn.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            covered.Add(id);
+            if (!registered.TryGetValue(id, out var target))
+                continue;
+
+            mismatches.AddRange(
+                string.Equals(id, BackstageViewModel.CloseTargetId, StringComparison.Ordinal)
+                    ? CloseDiscMismatches(state, target, (Ellipse)face)
+                    : CardMismatches(state, id, target, face));
+        }
+
+        // ⚠️ LOAD-BEARING — M2 (the Wave D F1 mechanism: a drawn face that slid out from under
+        // its own hit rect while the registration stayed put). This single assertion IS the
+        // census: with it removed, a header growth after the position push sails straight through.
+        // It is only meaningful because the harness never calls UpdatePositions — the registered
+        // rects above are whatever production itself last pushed, and the drawn rects are read
+        // from the live tree afterwards, so the two numbers are independently derived.
+        // Measured: with this assertion removed, M2 goes GREEN.
+        Check.WithCustomMessage(
+                "Backstage drawn-vs-hit mismatch(es):\n  " + string.Join("\n  ", mismatches))
+            .That(mismatches).IsEmpty();
+    }
+
+    private static IEnumerable<string> CardMismatches(
+        string state, string id, DwellTarget target, FrameworkElement face)
+    {
+        var drawn = DrawnRect(face);
+
+        if (!target.Bounds.HasValue)
+        {
+            yield return
+                $"{state}: card '{id}' is registered as a CIRCLE (Bounds=null, Radius={Px(target.Radius)}), "
+                + $"not the drawn rectangle [{Px(drawn)}]. A circular fallback is not the drawn face.";
+        }
+        else if (target.Bounds.Value != drawn)
+        {
+            yield return
+                $"{state}: card '{id}' — registered bounds [{Px(target.Bounds.Value)}] do not equal the "
+                + $"drawn face [{Px(drawn)}]. A gaze on the drawn face would not hit the target.";
+        }
+
+        if (target.Radius != 0)
+        {
+            yield return
+                $"{state}: card '{id}' has Radius={Px(target.Radius)}; a rectangular target must not carry one.";
+        }
+    }
+
+    private static IEnumerable<string> CloseDiscMismatches(
+        string state, DwellTarget target, Ellipse disc)
+    {
+        var drawn = DrawnRect(disc);
+        var drawnCentreX = drawn.X + (drawn.Width / 2);
+        var drawnCentreY = drawn.Y + (drawn.Height / 2);
+        var drawnRadius = drawn.Width / 2;
+
+        if (target.Bounds is { } registeredRect)
+        {
+            yield return
+                $"{state}: the close disc is registered as a RECTANGLE (Bounds=[{Px(registeredRect)}]); it is "
+                + "drawn as a circle.";
+        }
+
+        if (!NearlyEqual(drawn.Width, drawn.Height))
+        {
+            yield return
+                $"{state}: the close disc is drawn as {Px(drawn.Width)} x {Px(drawn.Height)}, not a "
+                + "circle — a squashed face does not match a circular hit area.";
+        }
+
+        if (!NearlyEqual(target.Center.X, drawnCentreX) || !NearlyEqual(target.Center.Y, drawnCentreY))
+        {
+            yield return
+                $"{state}: close disc centre registered [{Px(target.Center)}] but drawn "
+                + $"[{Px(new PhysicalPoint(drawnCentreX, drawnCentreY))}].";
+        }
+
+        if (!NearlyEqual(target.Radius, drawnRadius))
+        {
+            yield return
+                $"{state}: close disc hit radius registered {Px(target.Radius)} but the drawn disc's radius "
+                + $"is {Px(drawnRadius)}. A stale radius is dead ring area, or a hit ring the owner cannot see.";
+        }
+    }
+
+    /// <summary>
+    /// Physical screen pixels, with the unit on every number. Every geometry value this census
+    /// asserts comes from <c>PointToScreen</c> (physical px), while the production constants
+    /// nearby are named <c>…Dip</c>; on this owner's 200 % display they differ by exactly 2×, so a
+    /// bare number in a RED is ambiguous to the next reader.
+    /// </summary>
+    private static string Px(PhysicalRect rect) =>
+        $"X={rect.X}px, Y={rect.Y}px, Width={rect.Width}px, Height={rect.Height}px";
+
+    /// <summary>Physical screen pixels, unit on each coordinate.</summary>
+    private static string Px(PhysicalPoint point) => $"X={point.X}px, Y={point.Y}px";
+
+    /// <summary>Physical screen pixels, unit on the value.</summary>
+    private static string Px(double value) => $"{value}px";
+
+    private static bool NearlyEqual(double a, double b) => Math.Abs(a - b) <= 1e-6;
+
+    // ── Live visual tree ─────────────────────────────────────────────────────────────────────
+
+    /// <summary>Every drawn main-surface face: each card border plus the close disc's own ellipse.</summary>
+    private static Dictionary<string, FrameworkElement> DrawMainFaces(BackstageWindow window)
+    {
+        var drawn = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
+        AddCards(window, "SessionCards", drawn);
+        AddCards(window, "InstallCards", drawn);
+        if (window.CloseDisc?.Background is { } disc)
+            drawn[BackstageViewModel.CloseTargetId] = disc;
+        return drawn;
+    }
+
+    private static void AddCards(BackstageWindow window, string panelName,
+        Dictionary<string, FrameworkElement> drawn)
+    {
+        var panel = (Panel)window.FindName(panelName);
+        foreach (var face in panel.Children.OfType<FrameworkElement>())
+        {
+            var automationId = AutomationProperties.GetAutomationId(face);
+            if (automationId.StartsWith(CardAutomationPrefix, StringComparison.Ordinal))
+                drawn[automationId[CardAutomationPrefix.Length..]] = face;
+        }
+    }
+
+    private static Dictionary<string, FrameworkElement> DrawModalChoices(BackstageWindow window)
+    {
+        var drawn = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
+        var panel = (Panel)window.FindName("ModalChoices");
+        foreach (var face in panel.Children.OfType<FrameworkElement>())
+        {
+            var automationId = AutomationProperties.GetAutomationId(face);
+            if (automationId.StartsWith(ChoiceAutomationPrefix, StringComparison.Ordinal))
+                drawn[automationId[ChoiceAutomationPrefix.Length..]] = face;
+        }
+
+        return drawn;
+    }
+
+    private static Border? InstallPlaceholder(BackstageWindow window) =>
+        ((Panel)window.FindName("InstallCards")).Children
+            .OfType<Border>()
+            .SingleOrDefault(b => AutomationProperties.GetAutomationId(b) == InstallPlaceholderAutomationId);
+
+    /// <summary>
+    /// The element's real on-screen rectangle in physical px — the same units as
+    /// <see cref="DwellTarget.Bounds"/>, derived from the live visual tree via
+    /// <c>PointToScreen</c> (never <c>TransformToAncestor</c>, never the target's own centre).
+    /// </summary>
+    private static PhysicalRect DrawnRect(FrameworkElement face)
+    {
+        var topLeft = face.PointToScreen(new Point(0, 0));
+        var bottomRight = face.PointToScreen(new Point(face.ActualWidth, face.ActualHeight));
+        return new PhysicalRect(
+            topLeft.X, topLeft.Y,
+            bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y);
+    }
+
+    // ── Id enumeration (the staleness half) ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Every Backstage target id the COMPILED CODE declares as a card or the close disc. Reflected
+    /// from the constants rather than hand-listed: a new card id appears here on the day it is
+    /// declared, so the census fails by that name until a state covers it.
+    /// </summary>
+    private static IEnumerable<string> TargetIdsFromCode() =>
+        StringConstants(typeof(BackstageViewModel))
+            .Where(pair => pair.Name.EndsWith("CardId", StringComparison.Ordinal)
+                           || string.Equals(pair.Name, nameof(BackstageViewModel.CloseTargetId), StringComparison.Ordinal))
+            .Select(pair => pair.Value)
+            .Distinct(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Every Backstage modal-choice id the code can draw: the <c>*ChoiceId</c> constants on the
+    /// window, plus the two notice choices <see cref="RestartNotices"/> declares inline (the
+    /// in-progress and refusal acknowledgements, which have no window constant).
+    /// </summary>
+    private static IEnumerable<string> ChoiceIdsFromCode() =>
+        StringConstants(typeof(BackstageWindow))
+            .Where(pair => pair.Name.EndsWith("ChoiceId", StringComparison.Ordinal))
+            .Select(pair => pair.Value)
+            .Concat(RestartNotices.InProgressChoices(UiLanguage.English).Select(choice => choice.Id))
+            .Concat(RestartNotices.RefusedChoices(UiLanguage.English).Select(choice => choice.Id))
+            .Distinct(StringComparer.Ordinal);
+
+    private static IEnumerable<(string Name, string Value)> StringConstants(Type type) =>
+        type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+            .Select(field => (field.Name, (string)field.GetRawConstantValue()!));
+}

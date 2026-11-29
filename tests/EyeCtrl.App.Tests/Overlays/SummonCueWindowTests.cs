@@ -13,6 +13,7 @@ using Xunit;
 /// picture (click-through, no dwell target of its own). The adapter's hand-off to it is pinned in
 /// ToolbarVisibilityAdapterHeadlessTests.
 /// </summary>
+[Collection("WpfApplication")]
 public class SummonCueWindowTests
 {
     private static readonly Rect WorkArea = new(0, 0, 1920, 1152);

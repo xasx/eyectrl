@@ -281,17 +281,20 @@ public class BackstageDrawnEqualsHitCensusTests
     }
 
     /// <summary>
-    /// The paused badge grows the header row AFTER the open path's position pass, which is the
-    /// same class of staleness as Wave D F1 — a drawn face that slid out from under its own hit
-    /// rect. It is a separate row so a RED here names this state on its own, and so the main
-    /// surface rows above stay individually diagnosable.
+    /// The cell that FOUND the defect. Before Wave D's fix, showing the paused badge grew the
+    /// header row after the open path's position pass, and every session card's drawn face slid
+    /// 72 px below its registered rect (the close disc 36 px) — the Wave D F1 mechanism, live on
+    /// the pre-fix base. Wave D now reserves the badge's slot (the host is always laid out; the
+    /// badge flips Visible/Hidden), so the geometry holds, and this row guards that it stays held.
+    /// It is a separate row so a RED names this state on its own and the main-surface rows stay
+    /// individually diagnosable.
     /// <para>
     /// This is the dev-build shape (three session cards + close disc). The owner's build is the
-    /// installed one, and its three install cards sit BELOW the header too, so they shift with
-    /// everything else — that cell is pinned separately by
-    /// <see cref="PausedBadge_WithTheFullInstallRow_Shown_DrawsWhatItHits"/>. Both rows are expected
-    /// to go green together when the Wave D fix (a reserved header slot that does not grow) lands
-    /// and this branch rebases onto it.
+    /// installed one, and its three install cards sit BELOW the header too, so they would move
+    /// with it — that cell is pinned separately by
+    /// <see cref="PausedBadge_WithTheFullInstallRow_Shown_DrawsWhatItHits"/>. Both rows went green
+    /// together when this branch merged main with the Wave D fix, and both were then proven able
+    /// to fail again with the paused drive removed (report §7).
     /// </para>
     /// </summary>
     [StaFact]
@@ -300,10 +303,10 @@ public class BackstageDrawnEqualsHitCensusTests
 
     /// <summary>
     /// The paused cell on the OWNER'S build: an installed build drawing the full install row
-    /// (Update, Rollback, Uninstall), so all seven main-surface targets are on screen when the
-    /// badge grows the header. Those three cards are below the header row, so they move with it;
-    /// leaving this out would leave the one combination the owner actually meets covered in
-    /// theory but not in fact.
+    /// (Update, Rollback, Uninstall), so all seven main-surface targets are on screen in this
+    /// state. Those three cards sit below the header row, so they would move with it if the
+    /// reserved slot ever grew again; leaving this out would leave the one combination the owner
+    /// actually meets covered in theory but not in fact.
     /// </summary>
     [StaFact]
     public void PausedBadge_WithTheFullInstallRow_Shown_DrawsWhatItHits() =>
@@ -336,44 +339,44 @@ public class BackstageDrawnEqualsHitCensusTests
                 + "state cannot move the header, so the row would be vacuous.")
             .That(badge.ActualHeight).IsStrictlyGreaterThan(0);
 
-        // Review 02 F1, second half, added NOW: on this base the badge's own Visibility is never
-        // written, so this is constant-true today. After the Wave D merge ApplyPausedBadge flips
-        // THIS element between Visible and Hidden (the host becomes always-Visible), which makes
-        // this the real view-level guard: the VM can be paused while the badge was never drawn if
-        // the property-changed wiring to ApplyPausedBadge breaks.
+        // The real view-level guard on the merged base: PausedBadgeHost is always laid out (its
+        // XAML has no Visibility and is never collapsed), and ApplyPausedBadge flips THIS element
+        // between Visible and Hidden. The host check above and the height check (Hidden is still
+        // measured) therefore pass either way; this line is what proves the badge was drawn.
         Check.WithCustomMessage(
-                $"{state}: the paused badge itself is {badge.Visibility}, not Visible — the surface is "
-                + "in the paused state but no paused badge was drawn (constant-true on this base; the "
-                + "real guard after the Wave D merge).")
+                $"{state}: the paused badge itself is {badge.Visibility}, not Visible — no paused "
+                + "badge was drawn.")
             .That(badge.Visibility).IsEqualTo(Visibility.Visible);
 
-        // ⚠️ Review 01 F1: deliberately the LAST view check. Reaching this line proves the three
-        // guards above did not fire — on the Wave D base those are constant-true, so the VM state
-        // is the only assertion that still proves the paused path ran. Without it these cells
-        // would pass with the IsPaused drive deleted entirely.
+        // ⚠️ Review 01 F1: deliberately the LAST view check. Reaching this line proves the guards
+        // above did not fire. On the merged base the host and height checks are constant-true (the
+        // host is always laid out and Hidden is still measured); the badge check is the live view
+        // guard, and this VM check is the backstop that catches a dead paused path even if the
+        // badge were somehow left Visible. Without it these cells would pass with the IsPaused
+        // drive deleted entirely.
         Check.WithCustomMessage(
                 $"{state}: the VM never entered the paused state, so the row would be vacuous")
             .That(h.ViewModel.PausedIndicatorVisible).IsTrue();
 
         var drawn = DrawMainFaces(h.Window);
-        // Floor the drawn set in BOTH cells, so an empty/partial surface cannot pass by drawing
-        // less: the dev cell must show its three cards + close disc, the installed cell its three
-        // install cards as well. (AssertSurface would also red a registered target with no face;
-        // this names the missing element at the state, which is easier to act on.)
-        var required = gateways is null
-            ? new[]
-            {
-                BackstageViewModel.QuitCardId,
-                BackstageViewModel.RestartCardId,
-                BackstageViewModel.CalibrateCardId,
-                BackstageViewModel.CloseTargetId,
-            }
-            : new[]
-            {
-                BackstageViewModel.UpdateCardId,
-                BackstageViewModel.RollbackCardId,
-                BackstageViewModel.UninstallCardId,
-            };
+        // Floor the drawn set in BOTH cells so an empty/partial surface cannot pass by drawing
+        // less: the dev cell must show its three cards + close disc; the installed cell must show
+        // those AND its three install cards (the owner's build has more to lose). AssertSurface
+        // would also red a registered target with no face; this names the missing element at the
+        // state, which is easier to act on.
+        var required = new List<string>
+        {
+            BackstageViewModel.QuitCardId,
+            BackstageViewModel.RestartCardId,
+            BackstageViewModel.CalibrateCardId,
+            BackstageViewModel.CloseTargetId,
+        };
+        if (gateways is not null)
+        {
+            required.Add(BackstageViewModel.UpdateCardId);
+            required.Add(BackstageViewModel.RollbackCardId);
+            required.Add(BackstageViewModel.UninstallCardId);
+        }
         foreach (var id in required)
         {
             Check.WithCustomMessage($"{state}: the surface did not draw '{id}'")
@@ -484,17 +487,20 @@ public class BackstageDrawnEqualsHitCensusTests
     }
 
     /// <summary>
-    /// Wave D's auto-close countdown pill is not in this base (<c>feat/backstage-wd-auto-close</c>
-    /// is not merged). The row is keyed on the DRIVER, never on a member name: a name-keyed row is
-    /// how this state silently stops being tested (review 01 F2, measured — an always-Visible
-    /// reserved host whose name matches, while the state-bearing child does not, makes the row pass
-    /// over a surface where no countdown was ever shown).
+    /// Wave D's auto-close countdown pill is in this base (merged at <c>c915f10a</c>), and this row
+    /// had its first real run there. It is keyed on the DRIVER, never on a member name: a name-keyed
+    /// row is how this state silently stops being tested (review 01 F2, measured — an
+    /// always-Visible reserved host whose name matches, while the state-bearing child does not,
+    /// makes the row pass over a surface where no countdown was ever shown).
     /// <para>
     /// Three outcomes, all deliberate: no <c>*utoClose*</c> member anywhere AND no
-    /// <c>SetAutoCloseCountdown</c> → skip by name (this base); a member is present but the driver
-    /// is not → RED *by name* ("rewire this row, do NOT let it pass"); driver present → invoke it,
-    /// require <c>AutoCloseCountdownSecondsForTest &gt; 0</c>, require the state-bearing badge (not
-    /// the reserved <c>*Host</c> slot) to be Visible with non-zero height, then census.
+    /// <c>SetAutoCloseCountdown</c> → skip by name (a base that removes the pill; unreachable
+    /// here); a member is present but the driver is not → RED *by name* ("rewire this row, do NOT
+    /// let it pass"); driver present → invoke it, require
+    /// <c>AutoCloseCountdownSecondsForTest &gt; 0</c>, require the state-bearing badge (not the
+    /// reserved <c>*Host</c> slot) to be Visible with non-zero height, then census. The row was
+    /// proven able to fail on the merged base by suppressing the badge while the driver ran
+    /// (report §7, Proof A).
     /// </para>
     /// <para>
     /// The presence probe uses <c>"utoClose"</c> so it matches both <c>_autoCloseBadge</c> and
@@ -519,9 +525,8 @@ public class BackstageDrawnEqualsHitCensusTests
         if (driver is null && !anyPillMember)
         {
             Assert.Skip(
-                $"Wave D's auto-close countdown pill is absent from this base (no {driverName} "
-                + "driver and no *utoClose* member): the state row is written but cannot be driven "
-                + "here (feat/backstage-wd-auto-close is not merged).");
+                $"The auto-close countdown pill is absent from this base (no {driverName} driver "
+                + "and no *utoClose* member): the state row is written but cannot be driven here.");
         }
 
         // A member exists but the driver does not: the pill arrived under different names. This is
@@ -607,13 +612,24 @@ public class BackstageDrawnEqualsHitCensusTests
     /// this file outside a comment. A push added at a read site would compare a computation to
     /// itself — the exact blinding mode the ticket names (review 01 F3, measured: R1 is RED ×3 and
     /// R1 plus one push at the read sites is GREEN ×4). Comments are stripped so this file's many
-    /// prose mentions do not match, and the needle is assembled from two halves so this assertion's
-    /// own message cannot match either.
+    /// prose mentions do not match, and every needle is assembled from two halves so this
+    /// assertion's own message cannot match either.
+    /// <para>
+    /// The needles are the doors, not one spelling (review 03 F-a, measured):
+    /// <c>ApplyDpiChangeAfterLayout</c> is a position push under another name (its first statement
+    /// is <c>UpdatePositions()</c>), and <c>RestoreMainSurface</c> re-registers from the remembered
+    /// layout. A scan that banned only one spelling let the other through.
+    /// </para>
     /// </summary>
     [Fact]
     public void TheCensusFile_MakesNoPositionPush_OutsideComments()
     {
-        var needle = "Update" + "Positions(";
+        var needles = new[]
+        {
+            "Update" + "Positions(",
+            "ApplyDpiChange" + "AfterLayout(",
+            "Restore" + "MainSurface(",
+        };
         var path = System.IO.Path.Combine(SourceScanner.RepoRoot().FullName,
             "tests", "EyeCtrl.App.Tests", "Backstage", "BackstageDrawnEqualsHitCensusTests.cs");
 
@@ -624,12 +640,16 @@ public class BackstageDrawnEqualsHitCensusTests
         Check.WithCustomMessage($"The scan read no census source at {path}: it would be vacuous.")
             .That(source.Contains("PointToScreen(", StringComparison.Ordinal)).IsTrue();
 
+        var found = needles.Where(n => source.Contains(n, StringComparison.Ordinal)).ToList();
         Check.WithCustomMessage(
-                $"The census file calls {needle} outside a comment. Nothing may push positions "
-                + "between a state change and a read — that turns the census into a comparison of a "
-                + "computation to itself (review 01 F3: R1 RED ×3, R1 + one push GREEN ×4). Drain with "
-                + "h.Settle() BEFORE the state change; after it, settle layout only.")
-            .That(source.Contains(needle, StringComparison.Ordinal)).IsFalse();
+                "The census file calls a position-refreshing member outside a comment: "
+                + string.Join(", ", found)
+                + ". Nothing may re-push or re-register between a state change and a read — that "
+                + "turns the census into a comparison of a computation to itself (review 01 F3: R1 "
+                + "RED ×3, R1 + one push GREEN ×4). ApplyDpiChangeAfterLayout is a position push "
+                + "under another name. Drain with h.Settle() BEFORE the state change; after it, "
+                + "settle layout only.")
+            .That(found).IsEmpty();
     }
 
     // ── Assertions ────────────────────────────────────────────────────────────────────────────

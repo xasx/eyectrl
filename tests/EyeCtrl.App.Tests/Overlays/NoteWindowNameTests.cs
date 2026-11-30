@@ -95,7 +95,13 @@ public class NoteWindowNameTests
         Check.WithCustomMessage("The ↺ button must publish 'Undo', not its glyph.")
              .That(named["↺"]).IsEqualTo("Undo");
 
-        // And the chip carries none of the card controls.
+        // And the chip carries none of the card controls (D6b: the ✕ disc included, which no text
+        // glyph test can see).
+        Check.WithCustomMessage("the chip must not draw the note ✕ disc")
+            .That(window.DiscForTest("close")!.Background.Visibility).IsNotEqualTo(Visibility.Visible);
+        Check.WithCustomMessage("the chip must not show the note ✕'s UIA anchor")
+            .That(texts.Where(t => t.Visibility == Visibility.Visible)
+                .Select(AutomationProperties.GetName)).Not.Contains("Close note");
         Check.WithCustomMessage("the chip must not show the card's control glyphs")
             .That(texts.Where(t => t.Visibility == Visibility.Visible)
                 .Select(t => t.Text).Any(g => g is "✓" or "⌨" or "↩" or "✕" or "✎" or "↕")).IsFalse();
@@ -169,7 +175,9 @@ public class NoteWindowNameTests
         AssertVisibleButtons(window, expectEditSet: true);
     }
 
-    private static readonly string[] AllControlGlyphs = ["✓", "⌨", "↩", "✕", "✎", "↕", "↺"];
+    // D6b: the ✕ has no text glyph any more; its hidden UIA anchor's Text is its name, and it is
+    // visible exactly when the disc is, so the name stands in for the glyph here.
+    private static readonly string[] AllControlGlyphs = ["✓", "⌨", "↩", "✕", "Close note", "✎", "↕", "↺"];
 
     /// <summary>D1: at rest there is not one visible control glyph — only the text, the tag and
     /// the tail.</summary>
@@ -199,6 +207,13 @@ public class NoteWindowNameTests
                 .That(visibleGlyphs).Contains("✓", "⌨", "↩");
             Check.WithCustomMessage("Edit must not show the Display glyphs")
                 .That(visibleGlyphs.Any(g => g is "✕" or "✎" or "↕" or "↺")).IsFalse();
+            // D6b: the ✕ is a drawn disc now, so the glyph test above can no longer see it. No
+            // target is registered for it in Edit: a red X drawn there would be an unactionable
+            // look-alike of Discard. Its anchor is visible exactly when the disc is.
+            Check.WithCustomMessage("Edit must not show the note ✕ disc (its UIA anchor is visible)")
+                .That(visibleNames).Not.Contains("Close note");
+            Check.WithCustomMessage("Edit must not draw the note ✕ disc")
+                .That(window.DiscForTest("close")!.Background.Visibility).IsNotEqualTo(Visibility.Visible);
             Check.WithCustomMessage("Edit's buttons must speak their UIA names")
                 .That(visibleNames).Contains("Done", "Show keyboard", "Discard changes");
         }

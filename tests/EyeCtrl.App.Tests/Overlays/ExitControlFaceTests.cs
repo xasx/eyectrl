@@ -311,8 +311,14 @@ public class ExitControlFaceTests
                 Check.WithCustomMessage("the guide's ✕ fill is no longer the dark neutral.")
                     .That(((SolidColorBrush)face.Fill).Color).IsEqualTo(darkFill);
 
+                // The rim is part of the guide's colour: the neutral border stroke, not a red one.
+                Check.WithCustomMessage("the guide's ✕ rim is no longer the neutral border colour.")
+                    .That(((SolidColorBrush)face.Stroke).Color).IsEqualTo(Tokens.BorderSubtle);
+
                 var paths = canvas.Children.OfType<Path>().ToList();
                 var icon = paths.Single(p => p.Fill is SolidColorBrush);
+                Check.WithCustomMessage("the guide's ✕ icon is no longer the registry's Close geometry.")
+                    .That(ReferenceEquals(icon.Data, ActionIcons.For(ActionIcon.Close).Fill)).IsTrue();
                 Check.WithCustomMessage("the guide's ✕ is no longer the red bold-X icon.")
                     .That(((SolidColorBrush)icon.Fill).Color).IsEqualTo(dangerFill);
                 Check.WithCustomMessage("the guide's ✕ icon is no longer drawn at Solo of its r72 disc.")

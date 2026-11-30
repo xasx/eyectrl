@@ -1037,7 +1037,7 @@ public class NoteWindow : OverlayWindow
                 // exists. Its Background Ellipse takes the Ellipse slot below (the element the
                 // caretaker input, IsControlDrawn and the geometry pins all read), its hidden UIA
                 // anchor takes the label slot, and the pieces that have no slot of their own ride
-                // _discParts so SetButtonVisible shows and hides the whole face together. The
+                // _discs so SetButtonVisible shows and hides the whole face together. The
                 // other eight glyphs keep the plain Ellipse + text label (owner: no icons for
                 // them yet).
                 DwellArcButton? disc = null;
@@ -1052,6 +1052,16 @@ public class NoteWindow : OverlayWindow
                         iconSize: DwellArcButton.IconSize.Solo,
                         accessibleName: accessibleName);
                     disc.AddTo(_canvas);
+                    // T6 fixup-02 B1, again for the shared disc: the caretaker input is wired to the
+                    // Background, the anchor and the hit cell only. DwellArcButton adds its icon, rim
+                    // halo and progress layers as hit-testable siblings ABOVE the Background, so a press
+                    // on the X ink or the halo ring would land on an unwired layer and bubble to the
+                    // Canvas. Non hit-testable, the press falls through to the Background and the cell.
+                    foreach (UIElement layer in new UIElement?[]
+                             { disc.IconFill, disc.IconStroke, disc.RimHalo, disc.HaloPath, disc.ProgressPath })
+                    {
+                        if (layer is not null) layer.IsHitTestVisible = false;
+                    }
                     ellipse = disc.Background;
                     _discs[$"{_noteId}:{suffix}"] = disc;
                 }
@@ -1085,41 +1095,41 @@ public class NoteWindow : OverlayWindow
                 }
                 else
                 {
-                label = new TextBlock
-                {
-                    Text = symbol,
-                    // T5 review-02 F2: a label-less gaze disc carries a GAZE-sized glyph - the
-                    // DwellArcButton convention for discs (Solo, 0.58 of the 56 DIP disc = about
-                    // 32 DIP). Small (0.23, for glyphs BESIDE other content) left a 12.9 DIP
-                    // stamp on a 56 DIP target. The family is pinned so the ink math below
-                    // measures the same face the TextBlock renders.
-                    FontFamily = Tokens.FontStandard,
-                    FontSize = ButtonDiameter * ContainerRatio.Solo,
-                // T6 fixup-02 B1: the glyph box (32×43 DIP) covers the middle of every 56 DIP
-                // disc — hit-testable it swallows every input over the symbol and bubbles to the
-                // Canvas, never reaching any wired element. Non hit-testable, a finger at the
-                // glyph falls through to the disc. (RaiseEvent on the label still works — no
-                // hit-testing involved — so the wiring below covers the review's literal pin.)
-                IsHitTestVisible = false,
-                Foreground = new SolidColorBrush(color),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            // T5 fixup-03 G1: centre the glyph on its INK, not on its box. A TextBlock box
-            // is advance width x line height (~43 DIP tall), so box centring sat every glyph
-            // 6-10 DIP low. BuildGeometry gives the ink bounds relative to the text origin,
-            // which for an auto-sized TextBlock is the box top-left. The brush is never
-            // painted - only the ink geometry is measured; the palette test rejects raw
-            // Brush literals in UI files, so it reads a Tokens brush.
-            var formatted = new FormattedText(symbol, CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, new Typeface(Tokens.FontStandard.Source), label.FontSize,
-                Tokens.BrushSurfaceMedium, null, TextFormattingMode.Ideal, 1.0);
-            Rect ink = formatted.BuildGeometry(new Point(0, 0)).Bounds;
-            Canvas.SetLeft(label, cx - (ink.Left + (ink.Width / 2)));
-            Canvas.SetTop(label, cy - (ink.Top + (ink.Height / 2)));
-            if (accessibleName.Length > 0)
-                System.Windows.Automation.AutomationProperties.SetName(label, accessibleName);
-            _canvas.Children.Add(label);
+                    label = new TextBlock
+                    {
+                        Text = symbol,
+                        // T5 review-02 F2: a label-less gaze disc carries a GAZE-sized glyph - the
+                        // DwellArcButton convention for discs (Solo, 0.58 of the 56 DIP disc = about
+                        // 32 DIP). Small (0.23, for glyphs BESIDE other content) left a 12.9 DIP
+                        // stamp on a 56 DIP target. The family is pinned so the ink math below
+                        // measures the same face the TextBlock renders.
+                        FontFamily = Tokens.FontStandard,
+                        FontSize = ButtonDiameter * ContainerRatio.Solo,
+                        // T6 fixup-02 B1: the glyph box (32×43 DIP) covers the middle of every 56 DIP
+                        // disc — hit-testable it swallows every input over the symbol and bubbles to the
+                        // Canvas, never reaching any wired element. Non hit-testable, a finger at the
+                        // glyph falls through to the disc. (RaiseEvent on the label still works — no
+                        // hit-testing involved — so the wiring below covers the review's literal pin.)
+                        IsHitTestVisible = false,
+                        Foreground = new SolidColorBrush(color),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    // T5 fixup-03 G1: centre the glyph on its INK, not on its box. A TextBlock box
+                    // is advance width x line height (~43 DIP tall), so box centring sat every glyph
+                    // 6-10 DIP low. BuildGeometry gives the ink bounds relative to the text origin,
+                    // which for an auto-sized TextBlock is the box top-left. The brush is never
+                    // painted - only the ink geometry is measured; the palette test rejects raw
+                    // Brush literals in UI files, so it reads a Tokens brush.
+                    var formatted = new FormattedText(symbol, CultureInfo.InvariantCulture,
+                        FlowDirection.LeftToRight, new Typeface(Tokens.FontStandard.Source), label.FontSize,
+                        Tokens.BrushSurfaceMedium, null, TextFormattingMode.Ideal, 1.0);
+                    Rect ink = formatted.BuildGeometry(new Point(0, 0)).Bounds;
+                    Canvas.SetLeft(label, cx - (ink.Left + (ink.Width / 2)));
+                    Canvas.SetTop(label, cy - (ink.Top + (ink.Height / 2)));
+                    if (accessibleName.Length > 0)
+                        System.Windows.Automation.AutomationProperties.SetName(label, accessibleName);
+                    _canvas.Children.Add(label);
                 }
             _buttonLabels[$"{_noteId}:{suffix}"] = label;
             AttachCaretakerInput(label, suffix);

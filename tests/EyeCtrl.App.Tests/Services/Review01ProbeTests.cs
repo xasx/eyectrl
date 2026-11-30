@@ -43,7 +43,7 @@ public class Review01ProbeTests
             .Where(t => t.Visibility == Visibility.Visible)
             .Select(t => t.Text).ToList();
         Check.WithCustomMessage("visible texts after Edit->Display(revealed): " + string.Join("|", visible))
-            .That(visible).Contains("✕", "✎", "↕");
+            .That(visible).Contains("✎", "↕"); // D6b: the ✕ is a drawn disc
     }
 
     [StaFact]

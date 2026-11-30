@@ -62,6 +62,10 @@ public class NoteGlyphInkTests
                 foreach (var (id, disc) in window.ButtonsForTest())
                 {
                     if (disc.Visibility != Visibility.Visible) continue;
+                    // D6b: the note close is the shared DwellArcButton disc, not a text glyph — its
+                    // "label" is the hidden UIA anchor, so there is no text ink to difference. Its
+                    // drawn icon is centred and Solo-sized by ExitControlFaceTests.
+                    if (id.EndsWith(":close")) continue;
                     var label = window.LabelsForTest()[id];
                     double cx = Canvas.GetLeft(disc) + window.ButtonRadiusForTest;
                     double cy = Canvas.GetTop(disc) + window.ButtonRadiusForTest;

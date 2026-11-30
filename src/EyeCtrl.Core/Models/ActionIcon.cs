@@ -57,6 +57,8 @@ public enum ActionIcon
     Help,
     /// <summary>A solid X with a light arm — dismisses the menu without performing anything. Navigation, not an action.</summary>
     Close,
+    /// <summary>A solid rounded square — stops the running mode (scroll, repeat). Navigation, not an action: the exit sibling of <see cref="Close"/>.</summary>
+    Stop,
     /// <summary>A keyboard with key rows and a space bar — the ring's show-keyboard action.</summary>
     Keyboard,
     /// <summary>A keyboard with up and down chevrons — flips the keyboard between screen edges.</summary>

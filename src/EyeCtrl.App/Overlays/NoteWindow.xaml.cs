@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using EyeCtrl.Controls;
+using EyeCtrl.Controls.Icons;
 using EyeCtrl.Controls.Theme;
 using EyeCtrl.Core;
 using EyeCtrl.Core.Localization;
@@ -39,6 +40,16 @@ public class NoteWindow : OverlayWindow
     private readonly Dictionary<string, Ellipse> _buttons = new();
     private readonly Dictionary<string, TextBlock> _buttonLabels = new();
     private readonly Dictionary<string, (Path Arc, double StartAngle)> _arcs = new();
+
+    /// <summary>The control whose face is the shared <see cref="DwellArcButton"/> disc (D6b: only
+    /// the note ✕), keyed like <see cref="_buttons"/>. Its Background Ellipse and anchor live in
+    /// the two dictionaries above; the rest of its pieces are shown, hidden and progressed through
+    /// this one.</summary>
+    private readonly Dictionary<string, DwellArcButton> _discs = new();
+
+    /// <summary>Whether this control draws the shared exit disc: only the note ✕ ("close"). A method,
+    /// not a string const: the text-literal ratchet treats a const string initialiser as UI text.</summary>
+    private static bool DrawsSharedDisc(string suffix) => suffix == "close";
     private readonly Dictionary<int, Rectangle> _cellFills = new();
     /// <summary>The current card width in DIP (T5 review-01 B1): the ONE source the drawn
     /// cells, the column and the text placement share, taken from the applied placement.</summary>
@@ -301,6 +312,11 @@ public class NoteWindow : OverlayWindow
     internal System.Collections.Generic.IReadOnlyDictionary<string, TextBlock> LabelsForTest() => _buttonLabels;
     internal double ButtonRadiusForTest => ButtonRadius;
 
+    /// <summary>Test accessor (D6b): the shared <see cref="DwellArcButton"/> disc behind a control,
+    /// or null for the controls that keep the plain Ellipse + text face (everything but the ✕).</summary>
+    internal DwellArcButton? DiscForTest(string suffix) =>
+        _discs.TryGetValue($"{_noteId}:{suffix}", out var disc) ? disc : null;
+
     /// <summary>Test accessor (D): the drawn tail polygon, or null when no tail is drawn.</summary>
     internal Polygon? TailForTest => _tail;
 
@@ -344,6 +360,7 @@ public class NoteWindow : OverlayWindow
         _buttons.Clear();
         _buttonLabels.Clear();
         _arcs.Clear();
+        _discs.Clear();
         _cellFills.Clear();
         _moveHint = null;
         _moveHintText = null;
@@ -1015,16 +1032,42 @@ public class NoteWindow : OverlayWindow
                     ? NoteLayout.ButtonCenter(bp, slot, _state)
                     : NoteLayout.ButtonCenter(_side, slot, CardWidthDip);
 
-                var ellipse = new Ellipse
+                // D6b: the close control is the shared bold-X DwellArcButton disc (the exit face
+                // every other surface uses), kept RED because closing a note loses it and Undo
+                // exists. Its Background Ellipse takes the Ellipse slot below (the element the
+                // caretaker input, IsControlDrawn and the geometry pins all read), its hidden UIA
+                // anchor takes the label slot, and the pieces that have no slot of their own ride
+                // _discParts so SetButtonVisible shows and hides the whole face together. The
+                // other eight glyphs keep the plain Ellipse + text label (owner: no icons for
+                // them yet).
+                DwellArcButton? disc = null;
+                Ellipse ellipse;
+                if (DrawsSharedDisc(suffix))
                 {
-                    Width = ButtonDiameter, Height = ButtonDiameter,
-                    Fill = Tokens.BrushSurfaceMedium,
-                    Stroke = new SolidColorBrush(color),
-                    StrokeThickness = 1
-                };
-                Canvas.SetLeft(ellipse, cx - ButtonRadius);
-                Canvas.SetTop(ellipse, cy - ButtonRadius);
-                _canvas.Children.Add(ellipse);
+                    var red = new SolidColorBrush(color);
+                    disc = DwellArcButton.Create(
+                        new Point(cx, cy), ButtonRadius, symbol: null,
+                        fill: Tokens.BrushSurfaceMedium, stroke: red, symbolBrush: red,
+                        icon: ActionIcons.For(ActionIcon.Close),
+                        iconSize: DwellArcButton.IconSize.Solo,
+                        accessibleName: accessibleName);
+                    disc.AddTo(_canvas);
+                    ellipse = disc.Background;
+                    _discs[$"{_noteId}:{suffix}"] = disc;
+                }
+                else
+                {
+                    ellipse = new Ellipse
+                    {
+                        Width = ButtonDiameter, Height = ButtonDiameter,
+                        Fill = Tokens.BrushSurfaceMedium,
+                        Stroke = new SolidColorBrush(color),
+                        StrokeThickness = 1
+                    };
+                    Canvas.SetLeft(ellipse, cx - ButtonRadius);
+                    Canvas.SetTop(ellipse, cy - ButtonRadius);
+                    _canvas.Children.Add(ellipse);
+                }
                 _buttons[$"{_noteId}:{suffix}"] = ellipse;
                 // T6 fixup-02 B1/m1: the caretaker input is wired to the WHOLE control the way
                 // hit-testing and gaze see it — the disc, the glyph label and the 80×80 hit cell
@@ -1033,7 +1076,16 @@ public class NoteWindow : OverlayWindow
                 // Record/Release helpers below.
                 AttachCaretakerInput(ellipse, suffix);
 
-                var label = new TextBlock
+                TextBlock label;
+                if (disc is not null)
+                {
+                    // The disc's drawn face has no automation peer; its hidden, non-hit-testable,
+                    // disc-sized anchor carries the UIA name and stands in for the glyph label.
+                    label = disc.AutomationAnchor!;
+                }
+                else
+                {
+                label = new TextBlock
                 {
                     Text = symbol,
                     // T5 review-02 F2: a label-less gaze disc carries a GAZE-sized glyph - the
@@ -1068,6 +1120,7 @@ public class NoteWindow : OverlayWindow
             if (accessibleName.Length > 0)
                 System.Windows.Automation.AutomationProperties.SetName(label, accessibleName);
             _canvas.Children.Add(label);
+                }
             _buttonLabels[$"{_noteId}:{suffix}"] = label;
             AttachCaretakerInput(label, suffix);
 
@@ -1190,6 +1243,19 @@ public class NoteWindow : OverlayWindow
         if (_buttons.TryGetValue(key, out var ellipse)) ellipse.Visibility = vis;
         if (_buttonLabels.TryGetValue(key, out var label)) label.Visibility = vis;
         if (!visible && _arcs.TryGetValue(key, out var arc)) arc.Arc.Visibility = Visibility.Hidden;
+        if (_discs.TryGetValue(key, out var disc))
+        {
+            // The disc's other layers follow the face. The progress layers manage their own
+            // visibility while shown (UpdateProgress), so showing leaves them to the next tick.
+            disc.RimHalo.Visibility = vis;
+            if (disc.IconFill is not null) disc.IconFill.Visibility = vis;
+            if (disc.IconStroke is not null) disc.IconStroke.Visibility = vis;
+            if (!visible)
+            {
+                disc.HaloPath.Visibility = Visibility.Collapsed;
+                disc.ProgressPath.Visibility = Visibility.Collapsed;
+            }
+        }
     }
 
     /// <summary>
@@ -1307,6 +1373,13 @@ public class NoteWindow : OverlayWindow
     {
         if (!_buttons.TryGetValue(targetId, out var ellipse)) return;
         if (!_arcs.TryGetValue(targetId, out var arcData)) return;
+
+        // The shared disc draws its own rim arc (and its halo); the plain arc path stays hidden.
+        if (_discs.TryGetValue(targetId, out var disc))
+        {
+            Dispatcher.Invoke(() => disc.UpdateProgress(progress));
+            return;
+        }
 
         var (arcPath, startAngle) = arcData;
         Dispatcher.Invoke(() =>

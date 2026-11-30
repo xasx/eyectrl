@@ -42,8 +42,8 @@ public class NoteWindowNameTests
         var named = texts
             .Where(t => !string.IsNullOrEmpty(AutomationProperties.GetName(t)))
             .ToDictionary(t => t.Text, AutomationProperties.GetName);
-        Check.WithCustomMessage("The ✕ button must publish 'Close note', not its glyph.")
-             .That(named["✕"]).IsEqualTo("Close note");
+        Check.WithCustomMessage("D6b: the ✕ disc has no text glyph; its anchor must publish and read 'Close note'.")
+             .That(named.GetValueOrDefault("Close note")).IsEqualTo("Close note");
         Check.WithCustomMessage("The ✎ button must publish 'Edit note', not its glyph.")
              .That(named["✎"]).IsEqualTo("Edit note");
         Check.WithCustomMessage("The ↕ button must publish 'Move note', not its glyph.")
@@ -205,7 +205,7 @@ public class NoteWindowNameTests
         else
         {
             Check.WithCustomMessage("Display must show its own glyphs, got: " + string.Join("|", visibleGlyphs))
-                .That(visibleGlyphs).Contains("✕", "✎", "↕");
+                .That(visibleGlyphs).Contains("✎", "↕"); // D6b: the ✕ is a drawn disc, named below
             Check.WithCustomMessage("Display must not show the Edit glyphs")
                 .That(visibleGlyphs.Any(g => g is "✓" or "⌨")).IsFalse();
             Check.WithCustomMessage("Display's buttons must speak their UIA names")

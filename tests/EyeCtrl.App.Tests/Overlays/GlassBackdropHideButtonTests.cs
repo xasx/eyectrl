@@ -56,28 +56,32 @@ public class GlassBackdropHideButtonTests
             DpiHelper.LogicalToPhysicalY(dipTop)));
         host.Relayout();
 
-        var glyph = FitText.Descendants<TextBlock>(root).Single(t => t.Text == "\u2715");
-        var rootOrigin = root.PointToScreen(new Point(0, 0));
-        var clientDevice = new Rect(0, 0, 1920 * FitHost.Scale, 1200 * FitHost.Scale);
-        var ink = LiveCheck.InkBoundsInDevicePixels(glyph);
-        var inkClient = new Rect(
-            new Point(ink.Left - rootOrigin.X, ink.Top - rootOrigin.Y),
-            new Point(ink.Right - rootOrigin.X, ink.Bottom - rootOrigin.Y));
+        // D6b: the ✕ is the shared bold-X disc, so the drawn mark is the icon's FILL layer (a Path),
+        // not a text glyph. Its bounds are read off the real element in root DIP coordinates.
+        var button = (DwellArcButton?)typeof(GlassBackdropWindow)
+            .GetField("_hideButton", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(window)
+            ?? throw new InvalidOperationException("GlassBackdropWindow._hideButton is gone or was not drawn; repoint this read.");
+        var icon = button.IconFill
+            ?? throw new InvalidOperationException("the hide disc drew no bold-X icon (IconFill is null).");
+        var clientDip = new Rect(0, 0, 1920, 1200);
+        var ink = icon.TransformToAncestor(root).TransformBounds(icon.Data.Bounds);
 
         Check.WithCustomMessage(
-                $"the ✕'s ink {inkClient} (device px, client-relative) leaves the client {clientDevice}; the glyph "
+                $"the ✕'s ink {ink} (DIP, client-relative) leaves the client {clientDip}; the mark "
                 + "the viewer sees must be on screen.")
-            .That(clientDevice.Contains(inkClient)).IsTrue();
+            .That(clientDip.Contains(ink)).IsTrue();
 
-        // The centre is the LAYOUT box centre — the live check's read, and the one tied to the dwell
-        // target. The ink centre is ~1.5 DIP lower (the ✕ outline sits low in its line box), which is
-        // why the containment above is judged on the ink and the centre here on the box.
-        var boxCentre = glyph.TranslatePoint(new Point(glyph.ActualWidth / 2, glyph.ActualHeight / 2), root);
+        // The centre is the disc's centre, the one tied to the dwell target; the icon's own centre
+        // is the grid centre, so it must coincide with the disc.
+        var boxCentre = button.Background.TranslatePoint(
+            new Point(button.Background.ActualWidth / 2, button.Background.ActualHeight / 2), root);
         Check.WithCustomMessage(
                 $"the ✕'s centre ({boxCentre.X:0.##}, {boxCentre.Y:0.##}) DIP is not on its dwell target "
                 + $"({dipRight:0.##}, {dipTop:0.##}).")
             .That(boxCentre.X).IsCloseTo(dipRight, 0.01);
         Check.That(boxCentre.Y).IsCloseTo(dipTop, 0.01);
+        Check.WithCustomMessage("the bold-X icon is not centred on the disc.")
+            .That(ink.Left + ink.Width / 2).IsCloseTo(dipRight, 1.0);
     }
 
     /// <summary>

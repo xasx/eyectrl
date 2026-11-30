@@ -121,9 +121,12 @@ public class EdgeButtonFitTests
 
         var (button, _) = ArcLabelFit.BuildButton(definition);
 
-        Check.That(button.Symbol).IsNotNull();
-        Check.WithCustomMessage($"{id}: the symbol must publish '{expected}', not the raw glyph.")
-             .That(AutomationProperties.GetName(button.Symbol!)).IsEqualTo(expected);
+        // D6b: these four are drawn icons now (Close / Back / Stop), so there is no text symbol; the
+        // name rides the disc's hidden anchor.
+        Check.That(button.Symbol).IsNull();
+        Check.That(button.AutomationAnchor).IsNotNull();
+        Check.WithCustomMessage($"{id}: the anchor must publish '{expected}', not a raw glyph.")
+             .That(AutomationProperties.GetName(button.AutomationAnchor!)).IsEqualTo(expected);
     }
 
     /// <summary>
@@ -140,7 +143,7 @@ public class EdgeButtonFitTests
         window.DrawHideButton(new PhysicalPoint(600 * DpiHelper.ScaleX, 400 * DpiHelper.ScaleY));
 
         var canvas = (Canvas)window.FindName("BackdropCanvas")!;
-        var symbol = canvas.Children.OfType<TextBlock>().Single(t => t.Text == "\u2715");
+        var symbol = canvas.Children.OfType<TextBlock>().Single(t => t.Opacity == 0); // D6b: the disc's hidden UIA anchor
 
         Check.WithCustomMessage("The backdrop hide button must publish 'Close', not the raw glyph.")
              .That(AutomationProperties.GetName(symbol)).IsEqualTo("Close");

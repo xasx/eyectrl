@@ -45,11 +45,12 @@ public class ScrollModeController : IDisposable
         int dwellMs, double verticalOffset)
         => new(
             Id: "scroll-stop",
-            Symbol: "\u23F9",
+            Symbol: string.Empty,
             DwellMs: dwellMs,
             Activate: m => m.Send(new ExitScrollModeMessage()),
             VerticalOffset: verticalOffset,
             RadiusLogical: UIConstants.ButtonRadius,
+            Icon: ActionIcon.Stop,
             AccessibleName: StringTable.Current.T("overlays.edge.stopScrolling"));
 
     /// <summary>

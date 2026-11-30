@@ -172,6 +172,21 @@ public class AudioSessionDiagnosticsTests : F5AudioDiagnosticsTestBase
         }
     }
 
+    /// <summary>F22 seam double: records the four signals and exposes a scripted show state.
+    /// No stream, no COM, no audio.</summary>
+    private sealed class FakeKeepAlive : AudioSessionDiagnostics.IAudioKeepAlive
+    {
+        public int StartCalls, StopCalls, ShutdownCalls, DeviceChangeCalls;
+        public AudioSessionDiagnostics.KeepAliveSnapshot State =
+            new(AudioSessionDiagnostics.KeepAliveStatus.Off, 0);
+
+        public void Start() => StartCalls++;
+        public void StopAfterTail() => StopCalls++;
+        public void OnDefaultDeviceChanged() => DeviceChangeCalls++;
+        public void Shutdown() => ShutdownCalls++;
+        public AudioSessionDiagnostics.KeepAliveSnapshot TakeState() => State;
+    }
+
     private static (FakeReader Reader, FakeListener Listener) Configure()
     {
         var reader = new FakeReader();
@@ -188,6 +203,65 @@ public class AudioSessionDiagnosticsTests : F5AudioDiagnosticsTestBase
         var meter = new FakeMeter { Results = new Queue<float?>(peaks) };
         AudioSessionDiagnostics.ConfigureForTesting(reader, listener, meter);
         return (reader, listener, meter);
+    }
+
+    // ---- F22: the silent keep-alive seam ----
+
+    [Fact]
+    public void KeepAliveShowAndHideTransitionsForwardToTheSeam()
+    {
+        // F22: the two real keyboard transitions are the whole lifecycle at this layer. The seam
+        // must be signal-only; no COM or stream work may happen on the dispatcher.
+        var keepAlive = new FakeKeepAlive();
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        try
+        {
+            AudioSessionDiagnostics.OnKeepAliveShown();
+            Check.That(keepAlive.StartCalls).IsEqualTo(1);
+            AudioSessionDiagnostics.OnKeepAliveHidden();
+            Check.That(keepAlive.StopCalls).IsEqualTo(1);
+        }
+        finally { ResetStatics(); }
+    }
+
+    [Fact]
+    public void ADefaultRenderDeviceChangeForwardsToTheKeepAlive()
+    {
+        // F22 device-change contract: the existing IMMNotificationClient callback reaches the
+        // keep-alive as a signal (the worker owns the reopen), never as COM on the WASAPI thread.
+        var listener = new FakeListener();
+        var keepAlive = new FakeKeepAlive();
+        AudioSessionDiagnostics.ConfigureForTesting(new FakeReader(), listener, null, keepAlive);
+        try
+        {
+            AudioSessionDiagnostics.OnClickAttempted(); // registers the listener in the parked work
+            RunParkedWork();
+            Check.That(listener.RegisterCalls).IsEqualTo(1);
+
+            listener.Emit(new AudioSessionDiagnostics.AudioChange(
+                AudioSessionDiagnostics.AudioChangeKind.DefaultDevice,
+                "Keyboard audio change: default device -> \"Speakers\""));
+
+            Check.WithCustomMessage("a default-render-device change never reached the F22 keep-alive")
+                .That(keepAlive.DeviceChangeCalls).IsEqualTo(1);
+        }
+        finally { ResetStatics(); }
+    }
+
+    [Fact]
+    public void ShutdownForwardsToTheKeepAlive_AndASecondShutdownIsANoOp()
+    {
+        // F22 exit contract: one signal-and-return shutdown; a second call must not re-signal.
+        var keepAlive = new FakeKeepAlive();
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        try
+        {
+            AudioSessionDiagnostics.Shutdown();
+            Check.That(keepAlive.ShutdownCalls).IsEqualTo(1);
+            AudioSessionDiagnostics.Shutdown();
+            Check.That(keepAlive.ShutdownCalls).IsEqualTo(1);
+        }
+        finally { ResetStatics(); }
     }
 
     // ---- formats ----

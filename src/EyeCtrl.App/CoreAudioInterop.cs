@@ -37,6 +37,16 @@ internal static class CoreAudioInterop
     // SDK: endpointvolume.h:842. Activated on the default render ENDPOINT.
     internal static readonly Guid IidIAudioMeterInformation = new("C02216F6-8C67-4B5B-9D00-D008E73E0064");
 
+    // SDK: audioclient.h:247. Activated on the default render ENDPOINT (IMMDevice.Activate).
+    internal static readonly Guid IidIAudioClient = new("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
+
+    // SDK: audioclient.h:1079. Passed to IAudioClient.GetService.
+    internal static readonly Guid IidIAudioRenderClient = new("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
+
+    // audiosessiontypes.h:34. The silent keep-alive stream is SHARED mode — it must mix with the
+    // owner's other audio, never take the endpoint exclusively.
+    internal const int AudClntShareModeShared = 0;
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct PropertyKey
     {
@@ -64,6 +74,25 @@ internal static class CoreAudioInterop
 
     [DllImport("ole32.dll")]
     private static extern int PropVariantClear(ref PropVariant pvar);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoTaskMemFree(IntPtr pv);
+
+    /// <summary>WAVEFORMATEX (mmreg.h), only the fixed prefix this code reads. Pack=1 keeps the
+    /// native 18-byte layout (nBlockAlign at offset 12); IAudioClient.GetMixFormat returns a
+    /// WAVEFORMATEXTENSIBLE whose first fields are exactly this header. The pointer itself is
+    /// handed back to IAudioClient.Initialize unchanged, then freed with CoTaskMemFree.</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    internal struct WaveFormatEx
+    {
+        public ushort FormatTag;
+        public ushort Channels;
+        public uint SamplesPerSec;
+        public uint AvgBytesPerSec;
+        public ushort BlockAlign;
+        public ushort BitsPerSample;
+        public ushort ExtraSize;
+    }
 
     /// <summary>The MMDeviceEnumerator coclass, activated by plain <c>new</c> (the NAudio-proven
     /// pattern on modern .NET): a ComImport coclass cannot be cast to its interface directly any
@@ -127,6 +156,39 @@ internal static class CoreAudioInterop
         // which is also why this can register before winmm has created our session.
         [PreserveSig] int RegisterDuckNotification([MarshalAs(UnmanagedType.LPWStr)] string? sessionId, IAudioVolumeDuckNotification duckNotification);
         [PreserveSig] int UnregisterDuckNotification(IAudioVolumeDuckNotification duckNotification);
+    }
+
+    /// <summary>
+    /// The shared-mode render client the F22 silent keep-alive opens (its stream carries zeros
+    /// only). SDK: audioclient.h:247 (IID), vtable audioclient.h:251-305 — all twelve slots in
+    /// header order. Activated on the default render endpoint for the eMultimedia role, never
+    /// eCommunications: a communications-role stream could participate in Windows' ducking, and
+    /// this stream must never alter the owner's other audio.
+    /// </summary>
+    [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioClient
+    {
+        [PreserveSig] int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr audioSessionGuid);
+        [PreserveSig] int GetBufferSize(out int bufferFrames);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out int paddingFrames);
+        [PreserveSig] int IsFormatSupported(int shareMode, IntPtr format, out IntPtr closestMatch);
+        [PreserveSig] int GetMixFormat(out IntPtr format);
+        [PreserveSig] int GetDevicePeriod(out long defaultPeriod, out long minimumPeriod);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr eventHandle);
+        [PreserveSig] int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+
+    /// <summary>The render buffer side of <see cref="IAudioClient"/>. SDK: audioclient.h:1079
+    /// (IID), vtable audioclient.h:1083-1093 — two slots, header order.</summary>
+    [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioRenderClient
+    {
+        [PreserveSig] int GetBuffer(int numFramesRequested, out IntPtr data);
+        [PreserveSig] int ReleaseBuffer(int numFramesWritten, int flags);
     }
 
     [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -540,6 +602,142 @@ internal static class CoreAudioInterop
     }
 
     // ---- production implementations of the AudioSessionDiagnostics seams ----
+
+    /// <summary>
+    /// F22's silent render stream: a SHARED-mode IAudioClient on the default render endpoint for
+    /// the eMultimedia role, fed zeros. It is opened, pumped and closed only on the keep-alive
+    /// worker (never the UI thread), and it never writes a non-zero sample, changes a volume/mute
+    /// or takes the endpoint exclusively. The endpoint stays in its working power state while the
+    /// keyboard is shown, so winmm's 20 ms one-shot clicks are not consumed before the device
+    /// renders them (F22's log analysis).
+    /// <para>
+    /// Buffer: 200 ms, topped up every 100 ms by the worker (well inside the buffer, so a late
+    /// worker tick cannot underrun). In shared mode the periodicity MUST be 0; the format is the
+    /// endpoint's own mix format from GetMixFormat, so the stream needs no conversion of its own.
+    /// Native format memory is freed with CoTaskMemFree; no RCW is explicitly released (the F5/F10
+    /// release discipline: the client pair simply goes out of scope when the stream is replaced).
+    /// </para>
+    /// </summary>
+    internal sealed class WasapiSilentStream : ISilentStream
+    {
+        internal const int BufferDurationMs = 200;
+        private const long HundredNanosecondsPerMs = 10_000;
+
+        private readonly IMMDeviceEnumerator? _enumerator;
+        private IAudioClient? _client;
+        private IAudioRenderClient? _render;
+        private int _bufferFrames;
+        private int _blockAlign;
+        private byte[] _zero = Array.Empty<byte>();
+
+        /// <summary>The test seam supplies a fake enumerator; production acquires the process-wide
+        /// shared one lazily on the worker (the same MMDeviceEnumerator discipline as F5/F10).</summary>
+        internal WasapiSilentStream(IMMDeviceEnumerator? enumerator = null) => _enumerator = enumerator;
+
+        /// <summary>Opens and starts the stream. Any failure is a false return, never a throw: the
+        /// winmm click path must be untouched when the keep-alive cannot start.</summary>
+        public bool Open()
+        {
+            try
+            {
+                var enumerator = _enumerator ?? AcquireSharedEnumerator();
+                // eRender + eMultimedia: the same default endpoint the click diagnostics read,
+                // and deliberately NOT eCommunications (a communications stream can be ducked).
+                if (enumerator.GetDefaultAudioEndpoint(DataFlowRender, RoleMultimedia, out var device) != SOk
+                    || device is null)
+                    return false;
+                var iid = IidIAudioClient;
+                if (device.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out var iface) != SOk || iface is null)
+                    return false;
+                var client = (IAudioClient)iface;
+                if (client.GetMixFormat(out var format) != SOk || format == IntPtr.Zero)
+                    return false;
+                try
+                {
+                    var waveFormat = Marshal.PtrToStructure<WaveFormatEx>(format);
+                    _blockAlign = waveFormat.BlockAlign;
+                    if (_blockAlign <= 0) return false;
+                    // Shared mode, no flags, 200 ms buffer, periodicity 0 (required in shared
+                    // mode), the endpoint's own mix format, the process default audio session.
+                    if (client.Initialize(AudClntShareModeShared, 0,
+                            BufferDurationMs * HundredNanosecondsPerMs, 0, format, IntPtr.Zero) != SOk)
+                        return false;
+                }
+                finally
+                {
+                    CoTaskMemFree(format);
+                }
+                if (client.GetBufferSize(out _bufferFrames) != SOk || _bufferFrames <= 0)
+                    return false;
+                var renderIid = IidIAudioRenderClient;
+                if (client.GetService(ref renderIid, out var service) != SOk || service is null)
+                    return false;
+                var render = (IAudioRenderClient)service;
+                _zero = new byte[_bufferFrames * _blockAlign];
+                // Pre-fill one full buffer before Start: a started shared stream with an empty
+                // buffer can underrun for a few ms, and the underrun is pointless when the buffer
+                // is going to be silence anyway.
+                if (!FillSilence(render, _bufferFrames)) return false;
+                if (client.Start() != SOk) return false;
+                _client = client;
+                _render = render;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Writes silence into whatever space the shared buffer has. False = the endpoint
+        /// or stream is gone (device invalidated, service stopped); the core then closes and makes
+        /// at most one reopen attempt if the keyboard is still shown.</summary>
+        public bool Pump()
+        {
+            try
+            {
+                if (_client is null || _render is null) return false;
+                if (_client.GetCurrentPadding(out var padding) != SOk) return false;
+                var frames = _bufferFrames - padding;
+                if (frames <= 0) return true;
+                return FillSilence(_render, frames);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool FillSilence(IAudioRenderClient render, int frames)
+        {
+            if (render.GetBuffer(frames, out var data) != SOk || data == IntPtr.Zero) return false;
+            var bytes = frames * _blockAlign;
+            if (bytes > _zero.Length) _zero = new byte[bytes];
+            Marshal.Copy(_zero, 0, data, bytes);
+            return render.ReleaseBuffer(frames, 0) == SOk;
+        }
+
+        /// <summary>Stops and drops the stream. No eager COM release; the RCWs go out of scope.
+        /// Safe to call twice.</summary>
+        public void Close()
+        {
+            try
+            {
+                _client?.Stop();
+                _client?.Reset();
+            }
+            catch
+            {
+                // Teardown must never throw into the worker.
+            }
+            _client = null;
+            _render = null;
+            _bufferFrames = 0;
+            _blockAlign = 0;
+            _zero = Array.Empty<byte>();
+        }
+    }
+
 
     /// <summary>Walks the default endpoint's sessions for OUR process's session and reads its
     /// state. Every failure path returns null/degrades — the caller formats whatever came back.

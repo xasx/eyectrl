@@ -1,6 +1,11 @@
 {
   "Entries": [
     {
+      "Path": "src/EyeCtrl.App/AudioKeepAlive.cs",
+      "Literal": "\"Keyboard keepalive: silent stream unavailable; key clicks continue on the unchanged winmm path.\"",
+      "Count": 1
+    },
+    {
       "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
       "Literal": "\"Keyboard audio: \"",
       "Count": 1
@@ -13,6 +18,21 @@
     {
       "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
       "Literal": "\"Keyboard duck: communications ducking ended\"",
+      "Count": 1
+    },
+    {
+      "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
+      "Literal": "\"failed\"",
+      "Count": 1
+    },
+    {
+      "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
+      "Literal": "\"off\"",
+      "Count": 1
+    },
+    {
+      "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
+      "Literal": "\"on\"",
       "Count": 1
     },
     {
@@ -117,7 +137,7 @@
     },
     {
       "Path": "src/EyeCtrl.App/KeyboardSoundService.cs",
-      "Literal": "$\"late={late} maxlatems={maxLateMs}\"",
+      "Literal": "$\"late={late} maxlatems={maxLateMs} keepalive={keepAlive.ToLogValue()} kaopenms={keepAliveOpenMs}\"",
       "Count": 1
     },
     {

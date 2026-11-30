@@ -89,13 +89,19 @@ public class KeyboardSoundService
     /// unreadable meter, or a newer click/show superseding the sampler before it had watched
     /// SilentAfterMs), so reached + silent + pending + unmetered = played. <c>late</c>/
     /// <c>maxlatems</c> count and bound the click-request → session-Active delays (maxlatems=0
-    /// means no start was measured, e.g. the session events were not attached yet).</summary>
+    /// means no start was measured, e.g. the session events were not attached yet); F22: with
+    /// the silent keep-alive stream open the session is Active for the whole show, so
+    /// late/maxlatems read 0 — it is a session-start metric, not audibility, and <c>silent</c>
+    /// stays the audio signal. <c>keepalive</c>/<c>kaopenms</c> are F22's: on/off/failed for
+    /// the show and the request→open time in ms (0 when the stream was already open or no open
+    /// succeeded).</summary>
     internal static string FormatHideLine(
         int requested, int played, int failed, int skipped,
-        int reached, int silent, int pending, int unmetered, int late, int maxLateMs) =>
+        int reached, int silent, int pending, int unmetered, int late, int maxLateMs,
+        AudioSessionDiagnostics.KeepAliveStatus keepAlive, int keepAliveOpenMs) =>
         $"Keyboard click: requested={requested} played={played} failed={failed} skipped={skipped} "
         + $"reached={reached} silent={silent} pending={pending} unmetered={unmetered} "
-        + $"late={late} maxlatems={maxLateMs}";
+        + $"late={late} maxlatems={maxLateMs} keepalive={keepAlive.ToLogValue()} kaopenms={keepAliveOpenMs}";
 
     public virtual void PlayKeyClick()
     {
@@ -150,19 +156,25 @@ public class KeyboardSoundService
         _requested = _played = _failed = _skipped = 0;
         _failureLoggedThisShow = false;
         AudioSessionDiagnostics.OnShowStarted();
+        // F22: start or reuse the silent keep-alive stream; signal-only, the open is off the
+        // dispatcher. A failure there is counted on the hide line and leaves the click untouched.
+        AudioSessionDiagnostics.OnKeepAliveShown();
         AudioSessionDiagnostics.OnKeyboardTransition();
     }
 
     /// <summary>A REAL keyboard hide: exactly one Information line for the show that just ended.
     /// The meter counts are a non-blocking snapshot (review-01 F2): a click still sampling shows
-    /// as pending, and a click that ended without a verdict shows as unmetered.</summary>
+    /// as pending, and a click that ended without a verdict shows as unmetered. F22 adds the
+    /// show's keep-alive state; the 10 s tail is scheduled only after the line is taken.</summary>
     public void OnKeyboardHidden()
     {
         var counts = AudioSessionDiagnostics.TakeMeterCounts();
+        var keepAlive = AudioSessionDiagnostics.TakeKeepAliveState();
         LogLine(FormatHideLine(
             _requested, _played, _failed, _skipped,
             counts.Reached, counts.Silent, counts.Pending, counts.Unmetered,
-            counts.Late, counts.MaxLateMs));
+            counts.Late, counts.MaxLateMs, keepAlive.Status, keepAlive.OpenMs));
+        AudioSessionDiagnostics.OnKeepAliveHidden();
         AudioSessionDiagnostics.OnKeyboardTransition();
     }
 

@@ -163,14 +163,46 @@ public class ToolbarSummonSettingsTests
     }
 
     [Fact]
-    public void AFractionalValue_RoundsToTheNearestLegalInteger_AndSiblingsSurvive()
+    public void TwoOutOfRangeKeysInTheDwellSection_ClampWithoutCostingTheSectionsOtherTunedValues()
     {
-        var (loaded, path) = LoadFile("\"toolbarSummonDepthPx\": 49.6, \"toolbarSummonDwellMs\": 450.4, \"toolbarButtonDwellMs\": 650");
+        // Review-02 R2-1. The one-fault rows above cannot see the harm the clamp prevents: with ONE bad
+        // key, the #153 drop-one repair keeps the neighbours with or without the clamp, so their
+        // "every tuned value kept" asserts have no teeth. With TWO faults in the SAME section the
+        // repair cannot rescue the section: it reverts to defaults, and the owner loses every tuned
+        // dwell. 650 / 1200 are NON-default sentinels (defaults: 700 / 1000), asserted FIRST, so a
+        // revert fails on the neighbour line, not on a value that happens to equal a default.
+        // Mutation: drop the ClampToolbarSummonSettings step from SettingsService → RED here at
+        // "NEIGHBOUR toolbarButtonDwellMs lost".
+        var (loaded, path) = LoadFile(
+            "\"toolbarAutoHideMs\": 100, \"toolbarSummonDepthPx\": 5000, \"toolbarButtonDwellMs\": 650, \"resumeDwellMs\": 1200");
         try
         {
-            Check.That(loaded.Dwell.ToolbarSummonDepthPx).IsEqualTo(50);
+            Check.WithCustomMessage("NEIGHBOUR toolbarButtonDwellMs lost: the dwell section reverted to defaults")
+                .That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+            Check.WithCustomMessage("NEIGHBOUR resumeDwellMs lost: the dwell section reverted to defaults")
+                .That(loaded.Dwell.ResumeDwellMs).IsEqualTo(1200);
+            Check.WithCustomMessage("NEIGHBOUR toolbar.size lost: the whole file reverted to defaults")
+                .That(loaded.Toolbar.Size).IsEqualTo(90.0);
+
+            Check.That(loaded.Dwell.ToolbarAutoHideMs).IsEqualTo(2000);
+            Check.That(loaded.Dwell.ToolbarSummonDepthPx).IsEqualTo(200);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void AFractionalValue_RoundsToTheNearestLegalInteger_AndSiblingsSurvive()
+    {
+        // Two faults (a fraction is not an int), so the neighbour line has teeth; it comes FIRST.
+        // 33.4 rounds to 33, which is NOT the depth default (50): a section revert cannot pass the
+        // depth line by accident (review-02 R2-1; the 49.6 → 50 sentinel was vacuous).
+        var (loaded, path) = LoadFile("\"toolbarSummonDepthPx\": 33.4, \"toolbarSummonDwellMs\": 450.4, \"toolbarButtonDwellMs\": 650");
+        try
+        {
+            Check.WithCustomMessage("NEIGHBOUR toolbarButtonDwellMs lost: the dwell section reverted to defaults")
+                .That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
             Check.That(loaded.Dwell.ToolbarSummonDwellMs).IsEqualTo(450);
-            Check.That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+            Check.That(loaded.Dwell.ToolbarSummonDepthPx).IsEqualTo(33);
         }
         finally { File.Delete(path); }
     }

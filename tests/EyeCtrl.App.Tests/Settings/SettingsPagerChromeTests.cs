@@ -951,8 +951,7 @@ public class SettingsPagerWiringTests
         // D11: a glyph-only button exposes its arrow as the UIA name unless the view sets one.
         // Both builders must paint through the ONE face helper (review 01 R3: the glyph and the
         // name come from a single boundary value, so they cannot disagree), the tab pager must
-        // re-paint when the boundary flips, and the close button's name is set in the XAML next
-        // to its glyph.
+        // re-paint when the boundary flips, and the close disc's name is set in code (CreateCloseDisc).
         foreach (var signature in new[]
                  {
                      "private Border MakePagButton(",
@@ -980,13 +979,14 @@ public class SettingsPagerWiringTests
                 + "come from Face so the two cannot be chosen from different boundaries.")
             .That(face.Contains("GlyphFor(") || face.Contains("AccessibleNameKey(")).IsFalse();
 
-        var xaml = File.ReadAllText(Path.Combine(
-            SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App", "Views", "SettingsWindow.xaml"));
+        // D6b: the close face is the shared disc, drawn in code; its name rides the disc's hidden
+        // anchor and must still be the settings.chrome.close string (not the glyph).
         Check.WithCustomMessage(
-                "SettingsWindow.xaml's close button no longer carries "
-                + "AutomationProperties.Name=\"{loc:T 'settings.chrome.close'}\". The glyph-only "
-                + "close button would expose \"✕\" as its accessible name (D11).")
-            .That(xaml).Contains("AutomationProperties.Name=\"{loc:T 'settings.chrome.close'}\"");
+                "SettingsWindow.CreateCloseDisc no longer names the close disc "
+                + "settings.chrome.close. The drawn icon has no automation peer, so without the "
+                + "name the close target is anonymous to UIA (D11).")
+            .That(ExtractMethod(WindowSource(), "private void CreateCloseDisc("))
+            .Contains("SettingsCloseDisc.Create(StringTable.Current.T(\"settings.chrome.close\"))");
     }
 
     [StaFact]

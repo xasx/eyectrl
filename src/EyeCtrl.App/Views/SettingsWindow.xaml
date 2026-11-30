@@ -33,17 +33,18 @@
              clipped out of reach for a gaze user. -->
         <Grid Grid.Column="0" Background="{StaticResource BrushSurfaceMedium}" RowDefinitions="Auto, Auto, *">
 
-            <!-- Close button at top -->
+            <!-- Close button at top. D6b (owner pick B): the face is the shared bold-X
+                 DwellArcButton disc (r50, neutral, rim arc) drawn into CloseLayer by the code-behind;
+                 this host only reserves the 100 DIP layout slot and stays the mouse-fallback hit
+                 element. The 100 equals SettingsWindow.CloseButtonSize (pinned). The gaze hit circle
+                 is NOT this size: it stays TabBtnRadius (r85), registered under "close". The disc's
+                 UIA name (settings.chrome.close) is set in code on the disc's anchor. -->
             <Border x:Name="CloseButton" Grid.Row="0"
                     Height="100" Width="100"
                     HorizontalAlignment="Right" Margin="8"
-                    CornerRadius="{StaticResource StandardCornerRadius}" Background="{StaticResource BrushAccentDanger}"
+                    Background="Transparent"
                     Cursor="Hand">
-                <TextBlock Text="✕" Foreground="{StaticResource BrushSurfaceDark}"
-                           AutomationProperties.Name="{loc:T 'settings.chrome.close'}"
-                           FontSize="{StaticResource FontSizeDisplay}" FontWeight="{StaticResource FontWeightStrong}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"/>
+                <Canvas x:Name="CloseLayer" ClipToBounds="False"/>
             </Border>
 
             <!-- Tab-list pager (hidden while every tab fits one page). Vertical: tab_prev

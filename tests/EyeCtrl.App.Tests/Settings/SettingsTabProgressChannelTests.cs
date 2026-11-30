@@ -90,7 +90,7 @@ public class SettingsTabProgressChannelTests
         var progress = new Dictionary<string, double> { ["Dwell"] = 0.8 };
 
         // The window's own method, with the window's own dictionary shapes.
-        SettingsWindow.UpdateTabVisuals(progress, "Cursor", fills, bars, closeBrush: null);
+        SettingsWindow.UpdateTabVisuals(progress, "Cursor", fills, bars, closeDisc: null);
 
         Check.That(bars["Dwell"].ScaleX).IsCloseTo(0.8, 1e-9);
         Check.That(bars["Cursor"].ScaleX).IsEqualTo(0);

@@ -186,8 +186,7 @@ public class GlassBackdropShowBackdropTests
         ((Canvas)window.FindName("BackdropCanvas")!).Children.OfType<Rectangle>().ToList();
 
     private static bool HasGlyph(GlassBackdropWindow window) =>
-        ((Canvas)window.FindName("BackdropCanvas")!).Children.OfType<TextBlock>()
-        .Any(text => text.Text == "\u2715");
+        ((Canvas)window.FindName("BackdropCanvas")!).Children.OfType<Ellipse>().Any(); // D6b: the hide disc
 
     private static int RectIndex(GlassBackdropWindow window)
     {
@@ -198,8 +197,7 @@ public class GlassBackdropShowBackdropTests
     private static int GlyphIndex(GlassBackdropWindow window)
     {
         var children = ((Canvas)window.FindName("BackdropCanvas")!).Children;
-        return children.OfType<TextBlock>()
-            .Where(text => text.Text == "\u2715")
+        return children.OfType<Ellipse>() // D6b: the hide disc (rim halo first), no longer a text glyph
             .Select(children.IndexOf)
             .FirstOrDefault(-1);
     }

@@ -317,7 +317,6 @@ public partial class SettingsWindow : OverlayWindow
     private static Color TabActive => Tokens.SurfaceKeySwitch;
     private static Color TabInactive => Tokens.SurfaceKey;
     private static Color ResetBase => Tokens.AccentWarning;
-    private static Color CloseBase => Tokens.AccentDanger;
     private static Color DeleteBase => Tokens.AccentWarning;
 
     // ────── State ──────
@@ -407,7 +406,27 @@ public partial class SettingsWindow : OverlayWindow
     // would collapse (to ~2.6:1 at full dwell) at the bright kinds' 0.5 factor; the palette
     // sizes the factor so the label stays legible through the whole dwell. See ModalButtonPalette.
     private readonly Dictionary<string, double> _modalBlendFactors = new();
-    private SolidColorBrush? _closeButtonBrush;
+
+    /// <summary>
+    /// The close disc's diameter: 2 × <see cref="UIConstants.ButtonRadius"/>, declared in XAML as
+    /// Width/Height 100 on <c>CloseButton</c> (pinned against this const, the
+    /// <c>TaskSwitcherWindow.CloseButtonSize</c> precedent). D6b: the FACE is r50 like every other
+    /// exit; the gaze HIT circle is not, it stays <see cref="TabBtnRadius"/> (r85) — a gaze that
+    /// lands on the drawn disc always lands in the hit area, and the 85 DIP ring around it is
+    /// the margin the owner's measured top-right bias needs.
+    /// </summary>
+    internal const double CloseButtonSize = UIConstants.ButtonRadius * 2;
+
+    /// <summary>
+    /// The shared bold-X disc drawn into <c>CloseLayer</c>. It replaced the red rounded square whose
+    /// colour wash was the only dwell feedback; progress is now the disc's rim arc, like every
+    /// other exit.
+    /// </summary>
+    private DwellArcButton? _closeDisc;
+
+    /// <summary>The disc this window draws for its close target, exposed so the harness reads the
+    /// anatomy off the object that was painted rather than restating it.</summary>
+    internal DwellArcButton? CloseDisc => _closeDisc;
 
     private IReadOnlyList<PageSpec> _pages = Array.Empty<PageSpec>();
     private readonly List<object> _activeItems = new(); // DwellControl | IDwellComposite
@@ -501,11 +520,9 @@ public partial class SettingsWindow : OverlayWindow
     {
         InitializeComponent();
 
-        // Replace the XAML-provided frozen background (shared resource BrushAccentDanger) with a
-        // mutable brush so UpdateTabVisuals can mutate .Color in place on dwell ticks without
-        // allocating. CloseBase == Tokens.AccentDanger, matching the XAML resource.
-        _closeButtonBrush = new SolidColorBrush(CloseBase);
-        CloseButton.Background = _closeButtonBrush;
+        // D6b: the close face is the shared DwellArcButton disc, drawn at the host's centre so the
+        // drawn r50 disc sits inside the registered r85 hit circle (centred on the same host).
+        CreateCloseDisc();
 
         _viewModel = viewModel;
         // The leave-before-arm latch's release margin, in the physical pixels the targets use.
@@ -1719,6 +1736,19 @@ public partial class SettingsWindow : OverlayWindow
         TabPagerStackReserve(TabPagerPanel.Margin.Top, TabPagerPanel.Margin.Bottom);
 
     /// <summary>
+    /// Builds the close disc into <c>CloseLayer</c>: <see cref="ActionIcon.Close"/> at
+    /// <see cref="DwellArcButton.IconSize.Solo"/> with the neutral default fill, the 2 DIP rim and
+    /// its dark halo, and the rim arc — the same call every other exit makes. The UIA name is the
+    /// string the XAML glyph carried (<c>settings.chrome.close</c>).
+    /// </summary>
+    private void CreateCloseDisc()
+    {
+        CloseLayer.Children.Clear();
+        _closeDisc = SettingsCloseDisc.Create(StringTable.Current.T("settings.chrome.close"));
+        _closeDisc.AddTo(CloseLayer);
+    }
+
+    /// <summary>
     /// How much vertical room the tab list has: the window height minus the close button's
     /// block, the pager stack's reserve, and the tab panel's own margins. The pager sits
     /// BETWEEN the close button and the tab list since A3, but the arithmetic is
@@ -2539,34 +2569,33 @@ public partial class SettingsWindow : OverlayWindow
     private void UpdateTabVisuals() =>
         UpdateTabVisuals(
             _viewModel.TabProgress, _viewModel.ActiveTabId,
-            _tabBrushes, _tabProgressScales, _closeButtonBrush);
+            _tabBrushes, _tabProgressScales, _closeDisc);
 
     /// <summary>
     /// The window path itself: the method the <c>TabProgress</c> property handler calls, taking
     /// the window's own dictionaries so the headless test exercises this code rather than a copy.
     /// It pushes progress onto the BARS only; the fill is the "selected" channel and is never
-    /// written here, so a partially filled tab cannot read as selected. The close button keeps its
-    /// own wash — a destructive disc has no selected state to be confused with.
+    /// written here, so a partially filled tab cannot read as selected. The close disc has no
+    /// selected state to be confused with, and (D6b) shows its progress as the shared rim arc
+    /// rather than the old colour wash.
     /// </summary>
     /// <param name="progress">The live <c>TabProgress</c> map.</param>
     /// <param name="activeTabId">The selected tab.</param>
     /// <param name="fills">Each tab's fill brush, by id (read only here).</param>
     /// <param name="bars">Each tab's progress-bar scale, by id.</param>
-    /// <param name="closeBrush">The close button's fill brush, or null before it is built.</param>
+    /// <param name="closeDisc">The close disc, or null before it is built.</param>
     internal static void UpdateTabVisuals(
         IReadOnlyDictionary<string, double> progress,
         string activeTabId,
         IReadOnlyDictionary<string, SolidColorBrush> fills,
         IReadOnlyDictionary<string, ScaleTransform> bars,
-        SolidColorBrush? closeBrush)
+        DwellArcButton? closeDisc)
     {
         foreach (var (id, value) in progress)
         {
             if (id == "close")
             {
-                // HighlightColor(CloseBase, progress, 0.5) == Blend(CloseBase, Accent, progress * 0.5)
-                if (closeBrush != null)
-                    closeBrush.Color = ColorBlend.Blend(CloseBase, Tokens.Accent, value * 0.5);
+                closeDisc?.UpdateProgress(value);
                 continue;
             }
 

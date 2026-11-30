@@ -88,7 +88,7 @@ public class GlassBackdropMaterialPathTests
             // Below the ✕: DrawHideButton runs after ApplyBackdrop in production and in ShowBackdropIfEnabled.
             window.DrawHideButton(new PhysicalPoint(100, 100));
             var children = ((Canvas)window.FindName("BackdropCanvas")!).Children;
-            var glyph = children.OfType<TextBlock>().Single(text => text.Text == "\u2715");
+            var glyph = children.OfType<Ellipse>().First(); // D6b: the hide disc, no longer a text glyph
             Check.WithCustomMessage("the ✕ must sit above the dim layer.")
                 .That(children.IndexOf(glyph)).IsStrictlyGreaterThan(children.IndexOf(rects[0]));
         }

@@ -345,6 +345,13 @@ public partial class SettingsWindowViewModel : MessengerViewModelBase,
 
     #region Helper Methods
 
+    /// <summary>
+    /// Test seam (InternalsVisibleTo): the targets registered under <paramref name="category"/>, so a
+    /// drawn-vs-registered pin reads the live registration (id, centre, radius, bounds) instead of
+    /// restating the production constants (D6b: the close target must stay r85).
+    /// </summary>
+    internal IReadOnlyList<DwellTarget> TargetsForTest(DwellCategory category) => GetDetector(category).Targets;
+
     private DwellDetector GetDetector(DwellCategory category) => category switch
     {
         DwellCategory.Tab => _tabDwell,

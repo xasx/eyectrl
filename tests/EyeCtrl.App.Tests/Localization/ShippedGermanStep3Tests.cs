@@ -201,18 +201,18 @@ public class ShippedGermanStep3Tests
                 AnchorName(manual.Single(d => d.Id == ManualSelectionEdgeButtons.RecaptureId)));
 
             Expect("Drag cancel", "Ziehen abbrechen",
-                SymbolName(DragCoordinator.CreateCancelButtonDefinition(dwell)));
+                AnchorName(DragCoordinator.CreateCancelButtonDefinition(dwell)));
             Expect("Drag back", "Zurück",
-                SymbolName(DragCoordinator.CreateBackButtonDefinition(dwell)));
+                AnchorName(DragCoordinator.CreateBackButtonDefinition(dwell)));
             Expect("scroll stop", "Scrollen beenden",
-                SymbolName(ScrollModeController.CreateScrollStopButtonDefinition(dwell, verticalOffset: 0)));
+                AnchorName(ScrollModeController.CreateScrollStopButtonDefinition(dwell, verticalOffset: 0)));
             Expect("repeat stop", "Wiederholung beenden",
-                SymbolName(RepeatModeController.CreateRepeatStopButtonDefinition(dwell, verticalOffset: 0)));
+                AnchorName(RepeatModeController.CreateRepeatStopButtonDefinition(dwell, verticalOffset: 0)));
 
             var backdrop = new GlassBackdropWindow();
             backdrop.DrawHideButton(new PhysicalPoint(600, 400));
             var hideGlyph = ((Canvas)backdrop.FindName("BackdropCanvas")!)
-                .Children.OfType<TextBlock>().Single(t => t.Text == "\u2715");
+                .Children.OfType<TextBlock>().Single(t => t.Opacity == 0); // D6b: the disc's hidden anchor
             Expect("backdrop hide", "Schließen", AutomationProperties.GetName(hideGlyph));
 
             var note = new NoteWindow("t13-note");
@@ -220,7 +220,7 @@ public class ShippedGermanStep3Tests
             var named = Descendants<TextBlock>(note)
                 .Where(t => !string.IsNullOrEmpty(AutomationProperties.GetName(t)))
                 .ToDictionary(t => t.Text, AutomationProperties.GetName);
-            Expect("note ✕", "Notiz schließen", named["✕"]);
+            Expect("note ✕", "Notiz schließen", named.GetValueOrDefault("Notiz schließen")); // D6b: the disc anchor's Text IS its name
             Expect("note ✎", "Notiz bearbeiten", named["✎"]);
             Expect("note ↕", "Notiz verschieben", named["↕"]);
 

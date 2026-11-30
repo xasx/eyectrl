@@ -206,6 +206,16 @@ public static class ActionIcons
             + " A1.13,1.13 0 0 1 17.67,19.27 L12,13.6 L6.33,19.27 A1.13,1.13 0 0 1 4.73,17.67"
             + " L10.4,12 L4.73,6.33 A1.13,1.13 0 0 1 6.33,4.73 Z"),
 
+        // A solid rounded square, the exit sibling of Close (D6b, owner pick B 30.11): scroll mode
+        // and repeat mode end on this disc instead of a thin text ⏹. Fill-only like Close, and as
+        // heavy: a 13-unit square (5.5-18.5) against the X's 14.5-unit reach, so the two read as the
+        // same family. Corners are 1.5 units, enough to round the silhouette at 63 px without
+        // turning it into a dot.
+        [ActionIcon.Stop] = IconGeometry.FromPathData(
+            null,
+            "M7,5.5 L17,5.5 A1.5,1.5 0 0 1 18.5,7 L18.5,17 A1.5,1.5 0 0 1 17,18.5"
+            + " L7,18.5 A1.5,1.5 0 0 1 5.5,17 L5.5,7 A1.5,1.5 0 0 1 7,5.5 Z"),
+
         // The bold question mark (user pick H1): a 4.2-radius hook with a low stem, and the dot —
         // the only filled part. Bigger and rounder than the old hook so it holds at 40px.
         [ActionIcon.Help] = IconGeometry.FromPathData(

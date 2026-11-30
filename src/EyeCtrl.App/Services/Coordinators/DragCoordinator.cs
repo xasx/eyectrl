@@ -179,10 +179,11 @@ internal sealed class DragCoordinator : CoordinatorBase
     /// </summary>
     internal static EdgeButtonDefinition CreateCancelButtonDefinition(int dwellMs)
         => new(
-            "Drag_cancel", "\u2715", dwellMs,
+            "Drag_cancel", string.Empty, dwellMs,
             m => m.Send(new DragCancelMessage(DragCancelReason.CancelButton)),
             VerticalOffset: CancelButtonVerticalOffsetPhysical,
             RadiusLogical: UIConstants.ButtonRadius,
+            Icon: ActionIcon.Close,
             AccessibleName: StringTable.Current.T("overlays.edge.cancelDrag"));
 
     /// <summary>
@@ -191,10 +192,11 @@ internal sealed class DragCoordinator : CoordinatorBase
     /// </summary>
     internal static EdgeButtonDefinition CreateBackButtonDefinition(int dwellMs)
         => new(
-            "Drag_back", "\u21A9", dwellMs,
+            "Drag_back", string.Empty, dwellMs,
             m => m.Send(new DragDismissManualSelectionMessage()),
             VerticalOffset: BackButtonVerticalOffsetPhysical,
             RadiusLogical: UIConstants.ButtonRadius,
+            Icon: ActionIcon.Back,
             AccessibleName: StringTable.Current.T("overlays.edge.back"));
 
     /// <summary>

@@ -163,6 +163,9 @@ public class NoteColumnPlacementTests
         double expected = disc * ContainerRatio.Solo;
         foreach (var (suffix, label) in window.LabelsForTest())
         {
+            // D6b: the note close is the shared disc (its label is the hidden UIA anchor); its icon
+            // size and centring are pinned by ExitControlFaceTests.
+            if (suffix.EndsWith(":close")) continue;
             Check.WithCustomMessage($"the {suffix} glyph must be Solo-sized (want >= {expected:0.#}, got {label.FontSize:0.#})")
                 .That(label.FontSize).IsGreaterOrEqualThan(expected);
             var centre = window.ButtonsForTest()[suffix]; // the label key IS the full id

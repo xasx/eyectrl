@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using EyeCtrl.Controls;
+using EyeCtrl.Controls.Icons;
 using EyeCtrl.Core;
 using EyeCtrl.Core.Localization;
 using EyeCtrl.Core.Models;
@@ -649,10 +650,12 @@ public partial class GlassBackdropWindow : OverlayWindow, IGlassBackdropOverlay
             DpiHelper.PhysicalToLogicalX(buttonCenter.X),
             DpiHelper.PhysicalToLogicalY(buttonCenter.Y));
 
-        // The same escape-hatch shape as the edge buttons: a bare glyph whose drawn face cannot
-        // name itself to UIA, so it carries the name explicitly.
+        // The same escape-hatch face as every other exit (D6b): the bold drawn Close at Solo. The
+        // icon has no automation peer, so the name rides the disc's hidden anchor.
         _hideButton = DwellArcButton.Create(
-            dipCenter, UIConstants.ButtonRadius, "\u2715",
+            dipCenter, UIConstants.ButtonRadius, symbol: null,
+            icon: ActionIcons.For(ActionIcon.Close),
+            iconSize: DwellArcButton.IconSize.Solo,
             accessibleName: StringTable.Current.T("overlays.edge.close"));
         _hideButton.AddTo(BackdropCanvas);
 

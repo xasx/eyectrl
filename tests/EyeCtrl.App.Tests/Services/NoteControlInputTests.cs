@@ -622,6 +622,53 @@ public class NoteControlInputTests
     }
 
     [StaFact]
+    public void TheNoteCloseDisc_CentreArmAndRing_LandOnAWiredElement()
+    {
+        // D6b review-01 F1: a finger or a paused click on the middle of the shared ✕ disc must reach
+        // a wired element. TopHit applies the same input filter a shown window routes through, so a
+        // hit-testable DwellArcButton layer above the Background (IconFill at the centre, RimHalo on
+        // the ring) shows up as an unwired hit.
+        var (manager, _) = MakeManager(out _, pausePoll: () => true);
+        manager.NoticeWindowShowsForTest = false;
+        DpiHelper.Initialize(2.0, 2.0);
+        try
+        {
+            var id = SavedNote(manager, "hello", new PhysicalPoint(1600, 1000));
+            var window = manager.WindowForTest(id)!;
+            var canvas = (Canvas)window.Content;
+            canvas.Measure(new Size(window.Width, window.Height));
+            canvas.Arrange(new Rect(new Point(0, 0), new Size(window.Width, window.Height)));
+            var close = ControlFor(manager, id, "close");
+            var disc = window.DiscForTest("close")!;
+            var cell = window.CellFillForTest(3)!;
+            Check.That(close.Visibility).IsEqualTo(Visibility.Visible);
+
+            var cx = Canvas.GetLeft(close) + close.Width / 2;
+            var cy = Canvas.GetTop(close) + close.Height / 2;
+            foreach (var (name, p) in new[]
+                     {
+                         ("centre", new Point(cx, cy)),
+                         ("arm", new Point(cx + 6, cy + 6)),
+                         // Just outside the r28 Background, inside the rim halo's r+1..r+4 band.
+                         ("halo ring", new Point(cx + close.Width / 2 + 2.5, cy)),
+                     })
+            {
+                var hit = TopHit(canvas, p);
+                string which = ReferenceEquals(hit, close) ? "disc Background"
+                    : ReferenceEquals(hit, disc.IconFill) ? "disc IconFill (NOT wired)"
+                    : ReferenceEquals(hit, disc.RimHalo) ? "disc RimHalo (NOT wired)"
+                    : ReferenceEquals(hit, disc.HaloPath) ? "disc HaloPath (NOT wired)"
+                    : ReferenceEquals(hit, disc.ProgressPath) ? "disc ProgressPath (NOT wired)"
+                    : ReferenceEquals(hit, cell) ? "the cell"
+                    : hit?.GetType().Name ?? "null";
+                Check.WithCustomMessage("a finger at the ✕ " + name + " " + p + " lands on " + which)
+                    .That(ReferenceEquals(hit, close) || ReferenceEquals(hit, cell)).IsTrue();
+            }
+        }
+        finally { DpiHelper.Initialize(1.0, 1.0); }
+    }
+
+    [StaFact]
     public void GlyphLabel_Arc_AndBadgeTag_AreNotHitTestable()
     {
         var (manager, _) = MakeManager(out _);
@@ -644,6 +691,20 @@ public class NoteControlInputTests
             Check.WithCustomMessage("the dwell arc is drawn above the disc during a dwell and must "
                     + "never swallow the input under it")
                 .That(window.ArcForTest("edit")!.IsHitTestVisible).IsFalse();
+            // D6b: the ✕ is a shared DwellArcButton disc whose icon, rim halo and progress layers
+            // are siblings drawn ABOVE the wired Background; none may swallow the press.
+            var closeDisc = window.DiscForTest("close")!;
+            foreach (var (what, layer) in new (string, UIElement?)[]
+                     {
+                         ("IconFill", closeDisc.IconFill), ("IconStroke", closeDisc.IconStroke),
+                         ("RimHalo", closeDisc.RimHalo), ("HaloPath", closeDisc.HaloPath),
+                         ("ProgressPath", closeDisc.ProgressPath),
+                     })
+            {
+                if (layer is null) continue;
+                Check.WithCustomMessage("the note ✕ disc's " + what + " must not be a hit target")
+                    .That(layer.IsHitTestVisible).IsFalse();
+            }
             Check.WithCustomMessage("the badge tag is pure chrome — a filled Border would otherwise "
                     + "be a hit surface over the card's top edge")
                 .That(window.BadgeTagForTest!.IsHitTestVisible).IsFalse();

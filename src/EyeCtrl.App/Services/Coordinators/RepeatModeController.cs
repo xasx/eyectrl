@@ -50,11 +50,12 @@ internal sealed class RepeatModeController : CoordinatorBase
         int dwellMs, double verticalOffset)
         => new(
             Id: "repeat-stop",
-            Symbol: "\u23F9",
+            Symbol: string.Empty,
             DwellMs: dwellMs,
             Activate: m => m.Send(new ExitRepeatModeMessage()),
             VerticalOffset: verticalOffset,
             RadiusLogical: UIConstants.ButtonRadius,
+            Icon: ActionIcon.Stop,
             AccessibleName: StringTable.Current.T("overlays.edge.stopRepeat"));
 
     /// <summary>

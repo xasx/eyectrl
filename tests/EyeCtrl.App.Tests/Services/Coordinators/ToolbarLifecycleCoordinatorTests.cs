@@ -334,19 +334,31 @@ public class ToolbarLifecycleCoordinatorTests
         // Word-boundary regexes, not Contains (review R-a): a substring match stays green for
         // offScreenMarginPx: 500, hideDelayMs: 50000 and summonDelayMs: 4000 — drifts of exactly
         // the kind this test exists to catch.
+        // D5 moved the three literals into Settings (DwellSettings.ToolbarAutoHideMs /
+        // ToolbarSummonDwellMs / ToolbarSummonDepthPx). The pin follows them: the DEFAULTS are the
+        // old literals, so a drift there still silently removes the only gaze way out of Paused,
+        // and the wiring site must read the settings, not a literal.
+        var defaults = new EyeCtrl.Core.Settings.DwellSettings();
+        Check.WithCustomMessage("the toolbar hide delay default is no longer 5000 ms.")
+            .That(defaults.ToolbarAutoHideMs).IsEqualTo(5000);
+        Check.WithCustomMessage("the toolbar summon dwell default is no longer 400 ms.")
+            .That(defaults.ToolbarSummonDwellMs).IsEqualTo(400);
+        Check.WithCustomMessage(
+                "the toolbar summon depth default is no longer 50 px. The user's only observed paused "
+                + "summon cleared the threshold by 0–6 px — drift at this value removes the only gaze "
+                + "way out of Paused.")
+            .That(defaults.ToolbarSummonDepthPx).IsEqualTo(50);
+
         var root = SourceScanner.RepoRoot().FullName;
         var text = SourceScanner.StripComments(File.ReadAllText(Path.Combine(root,
             "src", "EyeCtrl.App", "Services", "Coordinators", "ToolbarLifecycleCoordinator.cs")));
 
-        Check.WithCustomMessage("ToolbarAutoHideController is no longer wired with hideDelayMs: 5000.")
-            .That(Regex.IsMatch(text, @"hideDelayMs:\s*5000\b")).IsTrue();
-        Check.WithCustomMessage("ToolbarAutoHideController is no longer wired with summonDelayMs: 400.")
-            .That(Regex.IsMatch(text, @"summonDelayMs:\s*400\b")).IsTrue();
-        Check.WithCustomMessage(
-                "ToolbarAutoHideController is no longer wired with offScreenMarginPx: 50. The user's "
-                + "only observed paused summon cleared the threshold by 0–6 px — drift at this "
-                + "literal removes the only gaze way out of Paused.")
-            .That(Regex.IsMatch(text, @"offScreenMarginPx:\s*50\b")).IsTrue();
+        Check.WithCustomMessage("ToolbarAutoHideController is no longer wired with the hide delay setting.")
+            .That(Regex.IsMatch(text, @"hideDelayMs:\s*Context\.Settings\.Dwell\.ToolbarAutoHideMs")).IsTrue();
+        Check.WithCustomMessage("ToolbarAutoHideController is no longer wired with the summon dwell setting.")
+            .That(Regex.IsMatch(text, @"summonDelayMs:\s*Context\.Settings\.Dwell\.ToolbarSummonDwellMs")).IsTrue();
+        Check.WithCustomMessage("ToolbarAutoHideController is no longer wired with the summon depth setting.")
+            .That(Regex.IsMatch(text, @"offScreenMarginPx:\s*Context\.Settings\.Dwell\.ToolbarSummonDepthPx")).IsTrue();
     }
 
     [Fact]

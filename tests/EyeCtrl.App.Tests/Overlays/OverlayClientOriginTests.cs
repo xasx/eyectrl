@@ -120,6 +120,7 @@ public class OverlayClientOriginTests
         "SplashWindow",
         "StatusCardWindow",
         "SubPixelProbeWindow",
+        "SummonCueWindow",
         "TargetHighlightWindow",
         "TaskSwitcherWindow",
         "ToolbarWindow",

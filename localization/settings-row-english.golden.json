@@ -157,6 +157,24 @@
           "Modal": null
         },
         {
+          "Id": "d_tool_autohide",
+          "Label": "Toolbar Hides After (ms)",
+          "Description": "How long the gaze must be off the docked toolbar before it slides away.",
+          "Modal": null
+        },
+        {
+          "Id": "d_tool_summon",
+          "Label": "Summon Toolbar (ms)",
+          "Description": "How long to look past the screen edge to bring the hidden toolbar back.",
+          "Modal": null
+        },
+        {
+          "Id": "d_tool_summon_depth",
+          "Label": "Summon Toolbar: Depth (px)",
+          "Description": "How far past the screen edge to look. A smaller value summons from a shallower look; a larger one avoids accidental summons.",
+          "Modal": null
+        },
+        {
           "Id": "",
           "Label": "Typing",
           "Description": null,

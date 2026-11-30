@@ -4171,6 +4171,48 @@
     "fit": "row",
     "args": []
   },
+  "settings.dwell.toolbar_autohide.description": {
+    "text": "How long the gaze must be off the docked toolbar before it slides away.",
+    "who": "user",
+    "where": "settings",
+    "fit": "prose",
+    "args": []
+  },
+  "settings.dwell.toolbar_autohide.label": {
+    "text": "Toolbar Hides After (ms)",
+    "who": "user",
+    "where": "settings",
+    "fit": "row",
+    "args": []
+  },
+  "settings.dwell.toolbar_summon.description": {
+    "text": "How long to look past the screen edge to bring the hidden toolbar back.",
+    "who": "user",
+    "where": "settings",
+    "fit": "prose",
+    "args": []
+  },
+  "settings.dwell.toolbar_summon.label": {
+    "text": "Summon Toolbar (ms)",
+    "who": "user",
+    "where": "settings",
+    "fit": "row",
+    "args": []
+  },
+  "settings.dwell.toolbar_summon_depth.description": {
+    "text": "How far past the screen edge to look. A smaller value summons from a shallower look; a larger one avoids accidental summons.",
+    "who": "user",
+    "where": "settings",
+    "fit": "prose",
+    "args": []
+  },
+  "settings.dwell.toolbar_summon_depth.label": {
+    "text": "Summon Toolbar: Depth (px)",
+    "who": "user",
+    "where": "settings",
+    "fit": "row",
+    "args": []
+  },
   "settings.eyecare.banner_dwell.description": {
     "text": "How long to rest on the break banner's buttons. 0 = same as the activation dwell.",
     "who": "user",

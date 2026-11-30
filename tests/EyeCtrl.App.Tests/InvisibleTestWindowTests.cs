@@ -52,7 +52,7 @@ public class InvisibleTestWindowTests
                      new ToolbarWindow(), new EdgeButtonBarWindow(), new EyeCareBannerWindow(),
                      new EyeCareExerciseWindow(), new ActionMenuWindow(), new KeyboardWindow(),
                      new PauseIndicatorWindow(), new ManualSelectionGazeIndicatorWindow(),
-                     new BackstageWindow(),
+                     new BackstageWindow(), new SummonCueWindow(),
                  })
         {
             try { AssertPrepared(window); }
@@ -207,6 +207,7 @@ public class InvisibleTestWindowTests
         ("PauseIndicatorWindow", "Overlays/PauseIndicatorWindow"),
         ("ManualSelectionGazeIndicatorWindow", "Overlays/ManualSelectionGazeIndicatorWindow"),
         ("BackstageWindow", "Overlays/BackstageWindow"),
+        ("SummonCueWindow", "Overlays/SummonCueWindow"),
         ("SettingsWindow", "Views/SettingsWindow"),
     ];
 
@@ -217,7 +218,7 @@ public class InvisibleTestWindowTests
         @"|(?<![\w.])(this\.)?(?:BeginAnimation|SetCurrentValue|SetValue)\s*\(\s*(?:[\w.]*\.)?OpacityProperty");
 
     private const string WindowWords =
-        "toolbar|keyboard|edgeBar|edgeButtonBar|banner|exercise|actionMenu|pauseIndicator|indicator|taskSwitcher|switcher";
+        "toolbar|keyboard|edgeBar|edgeButtonBar|banner|exercise|actionMenu|pauseIndicator|indicator|taskSwitcher|switcher|summonCue";
 
     // `x.Keyboard.Opacity = 1` / `Context.OverlayManager.Keyboard.Opacity = 1` (any case after a dot), or a bare lower-case variable
     // `keyboard.Opacity = 1` / `_toolbar.Opacity = 1` (a bare capitalised name is an XAML element inside its own window, e.g. Banner.Opacity);

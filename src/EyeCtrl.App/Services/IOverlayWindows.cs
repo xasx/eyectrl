@@ -293,6 +293,31 @@ public interface IPauseIndicatorOverlay
     bool TryGetVisibleBounds(out PhysicalRect bounds);
 }
 
+/// <summary>
+/// The summon cue (D5): a thin strip along the docked edge that fills over the summon dwell while
+/// the owner looks past the edge to bring the hidden toolbar back. Click-through, no dwell target.
+/// </summary>
+public interface ISummonCueOverlay
+{
+    /// <summary>Shows the strip filled to <paramref name="progress"/> (0..1) of its length.</summary>
+    void ShowProgress(double progress);
+
+    /// <summary>Hides the strip.</summary>
+    void Hide();
+
+    /// <summary>Docks the strip along the given edge ("Top"/"Bottom"/"Left"/"Right").</summary>
+    void SetEdge(string edge);
+}
+
+/// <summary>The cue of a manager that has none (the test seam constructor): does nothing.</summary>
+internal sealed class NullSummonCue : ISummonCueOverlay
+{
+    internal static readonly NullSummonCue Instance = new();
+    public void ShowProgress(double progress) { }
+    public void Hide() { }
+    public void SetEdge(string edge) { }
+}
+
 /// <summary>The manual-selection gaze dot.</summary>
 public interface IManualSelectionIndicatorOverlay
 {

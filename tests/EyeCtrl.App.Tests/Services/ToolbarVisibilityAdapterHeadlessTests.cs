@@ -138,6 +138,60 @@ public class ToolbarVisibilityAdapterHeadlessTests
         Dispatcher.PushFrame(frame);
     }
 
+    private sealed class RecordingCue : ISummonCueOverlay
+    {
+        public List<string> Calls { get; } = new();
+        public void ShowProgress(double progress) => Calls.Add("show:" + progress.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+        public void Hide() => Calls.Add("hide");
+        public void SetEdge(string edge) => Calls.Add($"edge:{edge}");
+    }
+
+    private static (ToolbarVisibilityAdapter Adapter, RecordingCue Cue) BuildWithCue()
+    {
+        var log = new List<string>();
+        var cue = new RecordingCue();
+        var vm = new ExposedDwellToolbarViewModel(new EyeCtrlSettings(), new WeakReferenceMessenger());
+        var overlays = TestFakes.MakeOverlayManager(
+            toolbar: new FakeToolbar(log), pauseIndicator: new FakePauseIndicator(log), summonCue: cue);
+        return (new ToolbarVisibilityAdapter(overlays, Dispatcher.CurrentDispatcher, vm), cue);
+    }
+
+    /// <summary>
+    /// D5: the adapter hands the cue's progress, its hide and the docked edge to the cue overlay.
+    /// Mutation: drop SetSummonCue / HideSummonCue / the edge forward in the adapter → red.
+    /// </summary>
+    [Fact]
+    public void TheSummonCue_IsForwardedWithItsEdge()
+    {
+        var (adapter, cue) = BuildWithCue();
+
+        adapter.SetSummonCue(0.5);
+        adapter.HideSummonCue();
+        adapter.PositionIndicator("Left");
+        Pump();
+
+        Check.That(cue.Calls).ContainsExactly("show:0.50", "hide", "edge:Left");
+    }
+
+    /// <summary>
+    /// D5: the cue disappears when the bar appears, whichever path shows it and whatever order the
+    /// controller's own hide reaches the dispatcher in. Mutation: drop the Hide in ShowToolbar or
+    /// ForceShow → red.
+    /// </summary>
+    [Fact]
+    public void TheSummonCue_GoesDown_WhenTheBarAppears_ByEitherPath()
+    {
+        var (adapter, cue) = BuildWithCue();
+
+        adapter.ShowToolbar();
+        Pump();
+        Check.That(cue.Calls.Count(c => c == "hide")).IsEqualTo(1);
+
+        adapter.ForceShow();
+        Pump();
+        Check.That(cue.Calls.Count(c => c == "hide")).IsEqualTo(2);
+    }
+
     [Fact]
     public void HideToolbar_DeactivatesDwellBeforeHiding()
     {

@@ -34,6 +34,16 @@ public interface IToolbarVisibility
     /// </summary>
     void SetPauseIndicator(bool visible);
 
+    /// <summary>
+    /// Shows the summon cue (the filling edge strip) at <paramref name="progress"/> of the summon
+    /// dwell, 0..1 (D5). Called per quantized step while a summon run is live. Default no-op so
+    /// the older fakes need no member.
+    /// </summary>
+    void SetSummonCue(double progress) { }
+
+    /// <summary>Takes the summon cue down: the run reset, was given up, or the toolbar appeared (D5).</summary>
+    void HideSummonCue() { }
+
     /// <summary>Repositions the pause indicator along the given docked edge ("Top"/"Bottom"/"Left"/"Right").</summary>
     void PositionIndicator(string edge);
 

@@ -96,6 +96,10 @@ public class DwellSelectionKeyboardToolbarPageSourceTests
             ["g_restart_notice"] = (0, 3000),
             ["av_backdrop_hide"] = (200, 2000),
             ["d_ts_tile"] = (500, 2500),
+            // D5: the toolbar hide delay / summon dwell (ms) and summon depth (px).
+            ["d_tool_autohide"] = (2000, 30000),
+            ["d_tool_summon"] = (200, 1500),
+            ["d_tool_summon_depth"] = (20, 200),
             ["d_key"] = (300, 1500),
             ["d_pred"] = (300, 1500),
             ["d_cooldown"] = (100, 5000),

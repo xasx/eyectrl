@@ -7,7 +7,7 @@
 
 ## 1. Problem Statement
 
-EyeCtrl has 39 overlay windows and 7 dwell controls — 33 with XAML (32 under
+EyeCtrl has 40 overlay windows and 7 dwell controls — 34 with XAML (33 under
 `Overlays/`, including `ActivationButtonWindow`, plus `SettingsWindow` under
 `Views/`, which also derives from `OverlayWindow`) and 6 without XAML (the
 code-only `NoteWindow`, `NoteMovePreviewWindow`, `NotePlaceHereWindow`, `RepeatCursorWindow` and
@@ -70,6 +70,7 @@ The result is a UI that feels like a patchwork of different apps rather than one
 | ActionMenu | `ActionMenuWindow` | `Transparent` | XAML | collision-zone |
 | EdgeButtonBar | `EdgeButtonBarWindow` | `Transparent` | XAML | collision-zone |
 | TargetHighlight | `TargetHighlightWindow` | `Transparent` | XAML | exempt:non-interactive highlight |
+| SummonCue | `SummonCueWindow` | `BrushSurfaceDark` track + `BrushAccent` fill | XAML | exempt:non-interactive edge cue (D5) — click-through, no dwell target, up only while a summon run is live |
 | ManualGazeIndicator | `ManualSelectionGazeIndicatorWindow` | `Transparent` | XAML | exempt:non-interactive indicator |
 | DragTrail | `DragTrailOverlay` | `Transparent` | XAML | exempt:non-interactive trail |
 | **AdaptationCue** | `CueOverlayWindow` | `Transparent` + `Ellipse Fill="#FFB300"` | XAML | exempt:non-interactive cue |

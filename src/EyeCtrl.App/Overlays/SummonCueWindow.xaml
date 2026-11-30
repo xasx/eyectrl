@@ -1,0 +1,25 @@
+<overlay:OverlayWindow x:Class="EyeCtrl.App.Overlays.SummonCueWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:overlay="clr-namespace:EyeCtrl.App.Overlays"
+        AutomationProperties.AutomationId="SummonCue_Window"
+        Topmost="True"
+        ShowInTaskbar="False"
+        IsClickThrough="True"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent">
+    <!-- D5: the filling edge cue. Click-through and drawn only: no dwell target, nothing
+         hit-testable. The track is dark with the halo edge and the fill is the accent, so it reads
+         on any desktop content AND over the pause strip it can overlap. Sized and placed by
+         SummonCueLayout in code. -->
+    <Canvas x:Name="CueCanvas" IsHitTestVisible="False">
+        <Border x:Name="CueTrack"
+                Background="{StaticResource BrushSurfaceDark}"
+                BorderBrush="{StaticResource BrushStrokeHalo}"
+                BorderThickness="{StaticResource StandardBorderThickness}"/>
+        <Border x:Name="CueFill"
+                Background="{StaticResource BrushAccent}"/>
+    </Canvas>
+</overlay:OverlayWindow>

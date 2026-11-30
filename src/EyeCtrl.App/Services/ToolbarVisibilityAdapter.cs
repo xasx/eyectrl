@@ -181,8 +181,16 @@ public sealed class ToolbarVisibilityAdapter : IToolbarVisibility
     /// </summary>
     internal void PublishBandBounds(PhysicalRect bounds) => _overlays.PauseIndicator.SetBandBounds(bounds);
 
+    public void SetSummonCue(double progress) =>
+        _dispatcher.BeginInvoke(() => _overlays.SummonCue.ShowProgress(progress));
+
+    public void HideSummonCue() => _dispatcher.BeginInvoke(() => _overlays.SummonCue.Hide());
+
     public void ShowToolbar() => _dispatcher.BeginInvoke(() =>
     {
+        // The cue goes with the summon it announced (D5), whatever order the controller's own
+        // HideSummonCue and this lambda reach the dispatcher in.
+        _overlays.SummonCue.Hide();
         // Clock attached, then Show, then arm — arming is SYNCHRONOUS and deliberately not
         // deferred to the slide's completion: a summon already costs 400 ms of dwell, and the
         // targets are at their correct resting coordinates throughout, so up to 200 ms where a
@@ -255,6 +263,7 @@ public sealed class ToolbarVisibilityAdapter : IToolbarVisibility
         // it, the paused-trap guard) is the one transition whose absence looked identical to a
         // dead summon in the 2026-09-26 field log. One line closes that hole.
         Log.Information("Toolbar force-shown (ShowAtRest)");
+        _overlays.SummonCue.Hide();
         _overlays.Toolbar.ShowAtRest();
         // Same raise as ShowToolbar (spec N2/H3): a commanded strip stays above the band. There is
         // no slide to stay uncontested through — ShowAtRest is instant — so the raise simply
@@ -265,7 +274,11 @@ public sealed class ToolbarVisibilityAdapter : IToolbarVisibility
         OnVisibilityChanged(true);
     });
 
-    public void PositionIndicator(string edge) => _dispatcher.BeginInvoke(() => _overlays.PauseIndicator.SetEdge(edge));
+    public void PositionIndicator(string edge) => _dispatcher.BeginInvoke(() =>
+    {
+        _overlays.PauseIndicator.SetEdge(edge);
+        _overlays.SummonCue.SetEdge(edge);
+    });
 
     public void SetActive(bool active) => _dispatcher.BeginInvoke(() => _toolbarVm.SetActive(active));
 }

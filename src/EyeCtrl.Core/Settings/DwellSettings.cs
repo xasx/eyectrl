@@ -106,6 +106,48 @@ public partial class DwellSettings : ObservableObject, IValidatable
     /// </summary>
     [ObservableProperty] private int _taskSwitcherTileDwellMs = 800;
 
+    /// <summary>
+    /// How long, in milliseconds, the gaze must be off the docked toolbar before it slides away
+    /// (D5). Was a literal 5000 in <c>ToolbarLifecycleCoordinator</c>. Valid range: 2000–30000.
+    /// A new property, so an existing file picks up the default from the initializer.
+    /// </summary>
+    [ObservableProperty] private int _toolbarAutoHideMs = 5000;
+
+    /// <summary>
+    /// How long, in milliseconds, the gaze must stay past the docked edge to summon the hidden
+    /// toolbar (D5). Was a literal 400. Valid range: 200–1500. A new property, so an existing file
+    /// picks up the default from the initializer.
+    /// </summary>
+    [ObservableProperty] private int _toolbarSummonDwellMs = 400;
+
+    /// <summary>
+    /// How far, in physical pixels, the gaze must reach past the docked edge before a summon run
+    /// starts (D5). Was a literal 50; a smaller value summons from a shallower look. Valid range:
+    /// 20–200. A new property, so an existing file picks up the default from the initializer.
+    /// </summary>
+    [ObservableProperty] private int _toolbarSummonDepthPx = 50;
+
+    partial void OnToolbarAutoHideMsChanging(int value)
+    {
+        if (value < 2000 || value > 30000)
+            throw new ArgumentOutOfRangeException(
+                nameof(value), value, $"{nameof(ToolbarAutoHideMs)} must be between 2000 and 30000");
+    }
+
+    partial void OnToolbarSummonDwellMsChanging(int value)
+    {
+        if (value < 200 || value > 1500)
+            throw new ArgumentOutOfRangeException(
+                nameof(value), value, $"{nameof(ToolbarSummonDwellMs)} must be between 200 and 1500");
+    }
+
+    partial void OnToolbarSummonDepthPxChanging(int value)
+    {
+        if (value < 20 || value > 200)
+            throw new ArgumentOutOfRangeException(
+                nameof(value), value, $"{nameof(ToolbarSummonDepthPx)} must be between 20 and 200");
+    }
+
     partial void OnOfferShowAfterMsChanging(int value)
     {
         if (value < 500 || value > 2500)
@@ -345,6 +387,9 @@ public partial class DwellSettings : ObservableObject, IValidatable
             ValidationHelper.ValidateRange(ResumeDwellMs, 500, 3000, nameof(ResumeDwellMs)),
             ValidationHelper.ValidateRange(OfferShowAfterMs, 500, 2500, nameof(OfferShowAfterMs)),
             ValidationHelper.ValidateRange(TaskSwitcherTileDwellMs, 500, 2500, nameof(TaskSwitcherTileDwellMs)),
+            ValidationHelper.ValidateRange(ToolbarAutoHideMs, 2000, 30000, nameof(ToolbarAutoHideMs)),
+            ValidationHelper.ValidateRange(ToolbarSummonDwellMs, 200, 1500, nameof(ToolbarSummonDwellMs)),
+            ValidationHelper.ValidateRange(ToolbarSummonDepthPx, 20, 200, nameof(ToolbarSummonDepthPx)),
             RestartNoticeDwellMs == 0 || RestartNoticeDwellMs is >= 200 and <= 3000
                 ? null
                 : $"{nameof(RestartNoticeDwellMs)} must be 0 or between 200 and 3000, but was {RestartNoticeDwellMs}",

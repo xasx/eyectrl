@@ -493,26 +493,30 @@ public class ToolbarAutoHideControllerTests
         sut.AttachDiagnostics(log.Add);
         sut.HideForTest(vis);
 
-        // Phase 1 — threshold flicker: 33 ms steps alternating 1 px past and 1 px short of the
-        // summon threshold for 2 s (~30 started-and-reset runs). Every run is shorter than the
-        // 100 ms log gate, so nothing at all may be logged. The trailing band sample resets the
-        // pending run so phase 2 starts from Unseeded.
+        // Phase 1 — flicker at the RUN'S END condition. D5 (ticket b): a started run now ends
+        // only when the gaze is clearly back on screen (ClearReturnMarginPx), so flicker across the
+        // summon threshold no longer resets anything — it is one run, and it summons (pinned in
+        // ToolbarSummonWobbleTests). The flood this phase guards against moved with the reset
+        // condition: 33 ms steps alternating past the threshold and clearly back on screen for
+        // 2 s (~30 started-and-ended runs). Every run is shorter than the 100 ms log gate, so
+        // nothing at all may be logged. The trailing clear sample ends the pending run so phase 2
+        // starts from Unseeded.
+        var clear = ToolbarAutoHideController.ClearReturnMarginPx + 1;
         for (var t = 0L; t <= 2_000_000; t += 33_000)
-            sut.Feed(CreateSample(960, t / 33_000 % 2 == 0 ? -51 : -49, valid: true), t);
-        sut.Feed(CreateSample(960, -49, valid: true), 2_033_000);
+            sut.Feed(CreateSample(960, t / 33_000 % 2 == 0 ? -51 : clear, valid: true), t);
+        sut.Feed(CreateSample(960, clear, valid: true), 2_033_000);
         Check.That(log).IsEmpty();
 
-        // Phase 2 — one sustained attempt: past the threshold for 150 ms, then a sample short of
-        // it. Exactly two lines: the gated start and the gated reset.
+        // Phase 2 — one sustained attempt: past the threshold for 150 ms, then a sample clearly back
+        // on screen. Exactly two lines: the gated start and the gated reset.
         log.Clear();
         sut.Feed(CreateSample(960, -51, valid: true), 3_000_000);
         sut.Feed(CreateSample(960, -51, valid: true), 3_150_000);   // 150 ms: the start line fires
-        sut.Feed(CreateSample(960, -49, valid: true), 3_183_000);   // broken: the reset line fires
+        sut.Feed(CreateSample(960, clear, valid: true), 3_183_000); // given up: the reset line fires
         Check.That(log.Count(l => l.Contains("summon run started"))).IsEqualTo(1);
         Check.That(log.Count(l => l.Contains("summon run reset"))).IsEqualTo(1);
 
-        // The reset sample above sat inside the band, so a band hold is pending; clear it (no
-        // line — its entry was never logged) so phase 3 measures its own hold from zero.
+        // Clear the pending state (no line) so phase 3 measures its own hold from zero.
         sut.Feed(CreateSample(960, 500, valid: true), 3_500_000);
 
         // Phase 3 — margin band and blinks, edge-triggered: hover short of the threshold, blink

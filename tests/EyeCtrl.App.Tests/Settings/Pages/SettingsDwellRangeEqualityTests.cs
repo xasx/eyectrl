@@ -41,7 +41,7 @@ public class SettingsDwellRangeEqualityTests
 
     public static TheoryData<string> Cases() => new()
     {
-        "d_fix", "d_act", "d_act_show", "d_menu", "d_ManualSelection", "d_tool", "d_ts_tile", "d_key", "d_pred", "d_rad",
+        "d_fix", "d_act", "d_act_show", "d_menu", "d_ManualSelection", "d_tool", "d_ts_tile", "d_tool_autohide", "d_tool_summon", "d_tool_summon_depth", "d_key", "d_pred", "d_rad",
         "d_cooldown", "d_resume", "d_manual_side", "av_drag_release", "av_drag_right_edge",
         "av_scroll_stop", "av_backdrop_hide", "av_repeat_stop", "ec_banner_dwell",
         "g_restart_notice",
@@ -63,6 +63,13 @@ public class SettingsDwellRangeEqualityTests
             s => s.Dwell.ToolbarButtonDwellMs, (s, v) => s.Dwell.ToolbarButtonDwellMs = (int)v),
         "d_ts_tile" => new("Dwell", id, 500, 2500,
             s => s.Dwell.TaskSwitcherTileDwellMs, (s, v) => s.Dwell.TaskSwitcherTileDwellMs = (int)v),
+        // D5: the toolbar's hide delay, summon dwell (ms) and summon depth (px).
+        "d_tool_autohide" => new("Dwell", id, 2000, 30000,
+            s => s.Dwell.ToolbarAutoHideMs, (s, v) => s.Dwell.ToolbarAutoHideMs = (int)v),
+        "d_tool_summon" => new("Dwell", id, 200, 1500,
+            s => s.Dwell.ToolbarSummonDwellMs, (s, v) => s.Dwell.ToolbarSummonDwellMs = (int)v),
+        "d_tool_summon_depth" => new("Dwell", id, 20, 200,
+            s => s.Dwell.ToolbarSummonDepthPx, (s, v) => s.Dwell.ToolbarSummonDepthPx = (int)v),
         "d_key" => new("Dwell", id, 300, 1500,
             s => s.Dwell.KeyboardKeyDwellMs, (s, v) => s.Dwell.KeyboardKeyDwellMs = (int)v),
         "d_pred" => new("Dwell", id, 300, 1500,

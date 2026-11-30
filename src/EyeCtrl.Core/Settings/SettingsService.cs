@@ -1002,6 +1002,53 @@ public class SettingsService
         return true;
     }
 
+    // Toolbar summon/hide clamp (D5 fixup-01), modelled on ClampKeyboardDwellFloor above. The three
+    // NEW dwell properties are [ObservableProperty] setters with range guards; a file holding one
+    // outside its range (hand-edited, or a slider range changed later) makes the setter throw
+    // during deserialisation and costs the value (or, before #153, the whole file). Clamping the
+    // raw node keeps the owner's intent (the nearest legal value) and every sibling value. A
+    // fractional number rounds; a non-numeric node is left to the per-setting repair, which falls
+    // back to the property's default.
+    private static readonly (string Key, int Min, int Max)[] ToolbarSummonKeys =
+    [
+        ("toolbarAutoHideMs", 2000, 30000),
+        ("toolbarSummonDwellMs", 200, 1500),
+        ("toolbarSummonDepthPx", 20, 200),
+    ];
+
+    private static string ClampToolbarSummonSettings(string json)
+    {
+        // Cheap reject: the common already-legal file never mentions a key out of range, but the
+        // check is on the key names, so a file with none of the three returns here.
+        if (!ToolbarSummonKeys.Any(k => json.Contains($"\"{k.Key}\"", StringComparison.Ordinal)))
+            return json;
+
+        JsonObject? root;
+        try { root = JsonNode.Parse(json) as JsonObject; }
+        catch (JsonException) { return json; }
+
+        if (root?[DwellSectionName] is not JsonObject dwell)
+            return json;
+
+        var changed = false;
+        foreach (var (key, min, max) in ToolbarSummonKeys)
+        {
+            if (dwell[key] is not JsonValue node || !node.TryGetValue(out double value))
+                continue;
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                dwell.Remove(key);              // no meaningful nearest value: the property keeps its default
+                changed = true;
+                continue;
+            }
+            var clamped = (int)Math.Clamp(Math.Round(value), min, max);
+            if (clamped == value) continue;
+            dwell[key] = clamped;
+            changed = true;
+        }
+        return changed ? root.ToJsonString(JsonOptions) : json;
+    }
+
     // Note text-size clamp (P4 D1), modelled on ClampKeyboardDwellFloor above: the setter guard
     // throws outside 18-48, and since #153 a setter throw during deserialization reverts the
     // property to its DEFAULT (NoteSettings.DefaultTextSizeDip) while its siblings survive - so a
@@ -1138,6 +1185,7 @@ public class SettingsService
         current = RunMigrationStep(MigrateDragActions, nameof(MigrateDragActions), current);
         current = RunMigrationStep(MigrateCursorFilterUnits, nameof(MigrateCursorFilterUnits), current);
         current = RunMigrationStep(ClampKeyboardDwellFloor, nameof(ClampKeyboardDwellFloor), current);
+        current = RunMigrationStep(ClampToolbarSummonSettings, nameof(ClampToolbarSummonSettings), current);
         // P4 D1: the note text-size clamp runs AFTER NormalizeDuplicateProperties - a duplicated
         // "textSizeDip" key would throw ArgumentException in this step's JsonNode walk otherwise.
         current = RunMigrationStep(ClampNoteTextSize, nameof(ClampNoteTextSize), current);

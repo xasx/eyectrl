@@ -41,6 +41,12 @@ public interface IOverlayManager
     IPauseIndicatorOverlay PauseIndicator { get; }
 
     /// <summary>
+    /// The filling edge cue shown while a toolbar summon run is live (D5). A default member so
+    /// the many test fakes need not implement it; the real manager returns its window.
+    /// </summary>
+    ISummonCueOverlay SummonCue => NullSummonCue.Instance;
+
+    /// <summary>
     /// Gets the keyboard overlay window.
     /// </summary>
     // Deliberately NOT narrowed. Its consumers use it as a window: LoadKeyboard drives seven

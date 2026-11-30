@@ -550,21 +550,42 @@ public class SettingsService
         }
     }
 
-    // The commit-rule settings landed unguarded-by-setter, like the gaze-indicator visuals, so a
-    // hand-edited file must clamp rather than trip the whole-file default. StabilityWindowSize is
-    // additionally lifted to StabilitySampleCount so the pair passes Validate: K > M is rejected
-    // there, and Save throws on a rejected pair. (The onset itself is not impossible at K > M —
-    // ManualSelectionDwellService uses Max(M, K) — so the lift is about the save contract.)
-    private void ClampManualSelectionTargeting(ManualSelectionSettings ms)
+    // The commit-rule and no-seat auto-close settings landed unguarded-by-setter, like the
+    // gaze-indicator visuals, so a hand-edited out-of-range value is clamped in place. Without
+    // that it would be dropped to its default by the #153 repair — or, beside a second fault
+    // in the same section, cost the section. StabilityWindowSize is additionally lifted to
+    // StabilitySampleCount so the pair passes Validate: K > M is rejected there, and Save throws
+    // on a rejected pair. (The onset itself is not impossible at K > M —
+    // ManualSelectionDwellService uses Max(M, K) — so the lift is about the save contract.) The
+    // no-seat knobs have their own shapes: NoSeatCloseMs is 0 (off) or 300–5000, so the 1–299
+    // hole lifts to 300 and a negative value means off, never an invented instant close; the
+    // margin is 0–400, with NaN taking the default 40 (Math.Clamp passes NaN through and
+    // Validate rejects it, so the value would be dropped rather than repaired). Internal: the
+    // NaN boundary has no JSON spelling, so the boundary table reaches the clamp directly
+    // (InternalsVisibleTo).
+    internal void ClampManualSelectionTargeting(ManualSelectionSettings ms)
     {
-        var (hold, k, m, skip) = (
-            ms.HoldRadiusLogical, ms.StabilitySampleCount, ms.StabilityWindowSize, ms.HoldOutlierSkipLimit);
+        var (hold, k, m, skip, noSeatMs, noSeatMargin) = (
+            ms.HoldRadiusLogical, ms.StabilitySampleCount, ms.StabilityWindowSize,
+            ms.HoldOutlierSkipLimit, ms.NoSeatCloseMs, ms.NoSeatCloseMarginLogical);
         ms.HoldRadiusLogical = Math.Clamp(hold, 20, 300);
         ms.StabilitySampleCount = Math.Clamp(k, 2, 30);
         ms.StabilityWindowSize = Math.Clamp(Math.Max(m, ms.StabilitySampleCount), 2, 60);
         ms.HoldOutlierSkipLimit = Math.Clamp(skip, 0, 30);
+        ms.NoSeatCloseMs = noSeatMs switch
+        {
+            < 0 => 0,
+            0 => 0,
+            < 300 => 300,
+            > 5000 => 5000,
+            _ => noSeatMs,
+        };
+        ms.NoSeatCloseMarginLogical = double.IsNaN(noSeatMargin)
+            ? 40.0
+            : Math.Clamp(noSeatMargin, 0.0, 400.0);
         if (ms.HoldRadiusLogical != hold || ms.StabilitySampleCount != k
-            || ms.StabilityWindowSize != m || ms.HoldOutlierSkipLimit != skip)
+            || ms.StabilityWindowSize != m || ms.HoldOutlierSkipLimit != skip
+            || ms.NoSeatCloseMs != noSeatMs || ms.NoSeatCloseMarginLogical != noSeatMargin)
         {
             _logger?.LogInformation("Clamped out-of-range manual-selection targeting settings to their valid ranges.");
         }

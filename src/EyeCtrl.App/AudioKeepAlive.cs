@@ -192,7 +192,7 @@ internal sealed class SilentKeepAliveCore
                 _recoveryUsed = false;
             }
             CloseStream();
-            if (showActive) TryOpen(isReopen: true);
+            if (ShowIsActiveAfterClose()) TryOpen(isReopen: true);
             else SetOff();
             return;
         }
@@ -206,7 +206,7 @@ internal sealed class SilentKeepAliveCore
         if (!showActive && stopScheduled && _clock() >= stopAt)
         {
             CloseStream();
-            SetOff();
+            if (!ShowIsActiveAfterClose()) SetOff();
             return;
         }
 
@@ -217,8 +217,25 @@ internal sealed class SilentKeepAliveCore
             // show Failed and opens nothing until the next real show (review-01 F1: no 10 Hz
             // open/close loop, and the hide line must not still claim "on").
             CloseStream();
-            if (showActive) RecoverOrFail();
+            if (ShowIsActiveAfterClose()) RecoverOrFail();
             else SetOff();
+        }
+    }
+
+    /// <summary>Review-02 N1: <see cref="Start"/> runs on the UI thread while the worker is
+    /// closing the stream OUTSIDE the state lock (the tail close, a device-change close, a
+    /// pump-failure close). Start then still sees <c>_streamOpen == true</c>, requests no open,
+    /// and the branch's stale snapshot would take the status to Off with no pending open — the
+    /// rest of the show would have no keep-alive. Re-take the lock after the close: if a show is
+    /// active, request the reopen and never go to Off; false means the show really is hidden.</summary>
+    private bool ShowIsActiveAfterClose()
+    {
+        lock (_state)
+        {
+            if (!_showActive) return false;
+            _openPending = true;
+            _openRequestedAt = _clock();
+            return true;
         }
     }
 

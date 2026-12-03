@@ -58,6 +58,11 @@ public class KeyboardSoundService
     private int _requested, _played, _failed, _skipped;
     private bool _failureLoggedThisShow;
 
+    // Review-02 N2: whether THIS show passed the F3 gate and asked the keep-alive to start. A
+    // show that never started it must not inherit the shared core's stale state (a Failed from
+    // an earlier show would otherwise print keepalive=failed on a show where nothing was tried).
+    private bool _keepAliveStartedThisShow;
+
     /// <summary>Diagnostics lines land here in tests; null (production) → Serilog Information.</summary>
     internal Action<string>? DiagnosticsLineSink;
 
@@ -155,6 +160,7 @@ public class KeyboardSoundService
     {
         _requested = _played = _failed = _skipped = 0;
         _failureLoggedThisShow = false;
+        _keepAliveStartedThisShow = false;
         AudioSessionDiagnostics.OnShowStarted();
         // F22: start or reuse the silent keep-alive stream; signal-only, the open is off the
         // dispatcher. A failure there is counted on the hide line and leaves the click untouched.
@@ -163,18 +169,26 @@ public class KeyboardSoundService
         // a render stream for zero benefit. A settings apply recreates this service, so the next
         // show re-evaluates; no live toggle is needed.
         if (_settings.ClickSoundEnabled && _player is not null)
+        {
+            _keepAliveStartedThisShow = true;
             AudioSessionDiagnostics.OnKeepAliveShown();
+        }
         AudioSessionDiagnostics.OnKeyboardTransition();
     }
 
     /// <summary>A REAL keyboard hide: exactly one Information line for the show that just ended.
     /// The meter counts are a non-blocking snapshot (review-01 F2): a click still sampling shows
     /// as pending, and a click that ended without a verdict shows as unmetered. F22 adds the
-    /// show's keep-alive state; the 10 s tail is scheduled only after the line is taken.</summary>
+    /// show's keep-alive state; the 10 s tail is scheduled only after the line is taken. Review-02
+    /// N2: a show that never started the keep-alive reports Off, not whatever state an earlier
+    /// show left in the shared core.</summary>
     public void OnKeyboardHidden()
     {
         var counts = AudioSessionDiagnostics.TakeMeterCounts();
-        var keepAlive = AudioSessionDiagnostics.TakeKeepAliveState();
+        var keepAlive = _keepAliveStartedThisShow
+            ? AudioSessionDiagnostics.TakeKeepAliveState()
+            : new AudioSessionDiagnostics.KeepAliveSnapshot(
+                AudioSessionDiagnostics.KeepAliveStatus.Off, 0);
         LogLine(FormatHideLine(
             _requested, _played, _failed, _skipped,
             counts.Reached, counts.Silent, counts.Pending, counts.Unmetered,

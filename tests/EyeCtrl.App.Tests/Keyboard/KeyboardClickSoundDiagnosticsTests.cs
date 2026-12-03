@@ -349,6 +349,40 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
     }
 
     [Fact]
+    public void AShowThatNeverStartedTheKeepAlive_ReportsOff_NotThePreviousShowsFailure()
+    {
+        // Review-02 N2: an enabled show that ended Failed leaves the shared core Failed. A later
+        // show whose click is disabled never starts the keep-alive, so it must not inherit that
+        // stale failure — its hide line says off/0 because this show attempted nothing.
+        var keepAlive = new FakeKeepAlive
+        {
+            State = new(AudioSessionDiagnostics.KeepAliveStatus.Failed, 0),
+        };
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+
+        var lines = new List<string>();
+        var enabled = Service(new FakePlayer(true), lines);
+        enabled.OnKeyboardShown();
+        enabled.OnKeyboardHidden();
+        Check.WithCustomMessage("the enabled show did not report its failed keep-alive")
+            .That(lines[^1]).Contains("keepalive=failed");
+
+        lines.Clear();
+        var settings = new KeyboardSettings { ClickSoundEnabled = false };
+        var disabled = new KeyboardSoundService(settings, "irrelevant.wav", _ => new FakePlayer(true))
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+        disabled.OnKeyboardShown();
+        disabled.OnKeyboardHidden();
+
+        Check.WithCustomMessage(
+                "a show that never started the keep-alive inherited the previous show's failed "
+                + "state in its hide line (review-02 N2)")
+            .That(lines[^1]).Contains("keepalive=off kaopenms=0");
+    }
+
+    [Fact]
     public void FailedKeepAlive_LeavesTheClicksPlaying_AndTheHideLineSaysFailed()
     {
         // F22's safety contract: a keep-alive failure must cost the owner nothing but a diagnostic

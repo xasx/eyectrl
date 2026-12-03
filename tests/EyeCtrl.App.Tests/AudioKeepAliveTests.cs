@@ -28,6 +28,7 @@ public class AudioKeepAliveTests
         public int OpenCalls, PumpCalls, CloseCalls;
         public bool OpenResult = true, PumpResult = true;
         public int OpenThreadId;
+        public Action? OnClose;
 
         public bool Open()
         {
@@ -43,7 +44,11 @@ public class AudioKeepAliveTests
             return PumpResult;
         }
 
-        public void Close() => CloseCalls++;
+        public void Close()
+        {
+            CloseCalls++;
+            OnClose?.Invoke();
+        }
     }
 
     private static SilentKeepAliveCore Core(
@@ -115,6 +120,189 @@ public class AudioKeepAliveTests
     }
 
     [Fact]
+    public void AReShowDuringTheTailClose_KeepsTheShowAlive()
+    {
+        // Review-02 N1: Start() runs on the UI thread while the worker closes the stream for the
+        // tail. Start still sees _streamOpen and requests no open; the worker's stale snapshot
+        // then took the status Off. The close must re-check the show state and request the
+        // reopen instead of parking with no stream and no pending open.
+        var clock = new FakeClock();
+        SilentKeepAliveCore? core = null;
+        var first = new FakeSilentStream(clock) { OnClose = () => core!.Start() }; // the re-show
+        var second = new FakeSilentStream(clock);
+        var streams = new Queue<FakeSilentStream>([first, second]);
+        core = Core(() => streams.Dequeue(), clock);
+
+        core.Start();
+        core.Tick(); // open first
+        core.StopAfterTail();
+        clock.Advance(AudioSessionDiagnostics.KeepAliveTailMs);
+        core.Tick(); // the tail close; Close() re-shows the keyboard
+        core.Tick(); // the re-show's requested reopen
+
+        Check.WithCustomMessage("a re-show that landed during the tail close lost the show's keep-alive")
+            .That(second.OpenCalls).IsEqualTo(1);
+        Check.That(core.TakeState().Status).IsEqualTo(AudioSessionDiagnostics.KeepAliveStatus.On);
+        Check.WithCustomMessage("the worker parked with no stream and no pending open")
+            .That(core.WaitTimeoutMs()).IsNotEqualTo(Timeout.Infinite);
+    }
+
+    [Fact]
+    public void AReShowDuringTheDeviceChangeClose_KeepsTheShowAlive()
+    {
+        // Review-02 N1, device-change site: the keyboard was hidden inside its tail when the
+        // default device changed, and a re-show landed while the worker closed the old stream.
+        // The stale hidden snapshot must not set Off under the now-visible keyboard.
+        var clock = new FakeClock();
+        SilentKeepAliveCore? core = null;
+        var first = new FakeSilentStream(clock) { OnClose = () => core!.Start() }; // the re-show
+        var second = new FakeSilentStream(clock);
+        var streams = new Queue<FakeSilentStream>([first, second]);
+        core = Core(() => streams.Dequeue(), clock);
+
+        core.Start();
+        core.Tick(); // open first
+        core.StopAfterTail(); // hidden, inside the tail
+        core.OnDefaultDeviceChanged();
+        core.Tick(); // close first (the re-show lands inside Close), reopen on the new default
+
+        Check.WithCustomMessage(
+                "a re-show that landed during the device-change close lost the show's keep-alive")
+            .That(second.OpenCalls).IsEqualTo(1);
+        Check.That(core.TakeState().Status).IsEqualTo(AudioSessionDiagnostics.KeepAliveStatus.On);
+    }
+
+    [Fact]
+    public void AReShowDuringAPumpFailureClose_KeepsTheShowAlive()
+    {
+        // Review-02 N1, pump-failure site: the keyboard was hidden inside its tail and the stream
+        // pump failed; the re-show landed while the worker closed it. The stale hidden snapshot
+        // must not set Off under the now-visible keyboard.
+        var clock = new FakeClock();
+        SilentKeepAliveCore? core = null;
+        var first = new FakeSilentStream(clock) { PumpResult = false };
+        first.OnClose = () => core!.Start(); // the re-show lands inside the close
+        var second = new FakeSilentStream(clock);
+        var streams = new Queue<FakeSilentStream>([first, second]);
+        core = Core(() => streams.Dequeue(), clock);
+
+        core.Start();
+        core.Tick(); // open first
+        core.StopAfterTail(); // hidden, inside the tail
+        core.Tick(); // pump fails; the close re-shows the keyboard; the show must recover
+
+        Check.WithCustomMessage(
+                "a re-show that landed during a pump-failure close lost the show's keep-alive")
+            .That(second.OpenCalls).IsEqualTo(1);
+        Check.That(core.TakeState().Status).IsEqualTo(AudioSessionDiagnostics.KeepAliveStatus.On);
+        Check.WithCustomMessage("the worker parked with no stream and no pending open")
+            .That(core.WaitTimeoutMs()).IsNotEqualTo(Timeout.Infinite);
+    }
+
+    [Fact]
+    public void ReShowsDuringTheTailClose_LoseNoStarts_OnTheRealWorker()
+    {
+        // Review-02 N1 stress: 200 bounded rounds on the REAL WasapiSilentKeepAlive worker. Each
+        // round hides the keyboard, lets the 10 s tail expire (fake clock) and re-shows EXACTLY
+        // while the worker is inside the tail close — the window that lost 9 of 200 starts before
+        // the re-check. The fake stream's Close waits for the test's Start, so every round hits
+        // the window; the loop count and every wait are bounded.
+        const int rounds = 200;
+        var clock = new FakeClock();
+        using var closeEntered = new ManualResetEventSlim(false);
+        using var releaseClose = new ManualResetEventSlim(false);
+        var racing = new RacingCloseStream(closeEntered, releaseClose);
+        var core = Core(() => racing, clock);
+        var keepAlive = new WasapiSilentKeepAlive(core);
+        var expectedOpens = 0;
+        try
+        {
+            for (var round = 0; round < rounds; round++)
+            {
+                racing.BlockClose = false;
+                if (round == 0) expectedOpens = 1; // the first show's fresh open
+                keepAlive.Start();
+                Check.WithCustomMessage($"round {round}: the keep-alive never opened")
+                    .That(WaitForOpens(racing, expectedOpens, 2_000)).IsTrue();
+                Check.That(WaitForStatus(keepAlive, AudioSessionDiagnostics.KeepAliveStatus.On, 2_000))
+                    .IsTrue();
+
+                closeEntered.Reset();
+                releaseClose.Reset();
+                racing.BlockClose = true;
+                keepAlive.StopAfterTail();
+                clock.Advance(AudioSessionDiagnostics.KeepAliveTailMs);
+
+                Check.WithCustomMessage($"round {round}: the worker never entered the tail close")
+                    .That(closeEntered.Wait(2_000)).IsTrue();
+
+                keepAlive.Start(); // the re-show lands inside the tail close
+                expectedOpens++;
+                releaseClose.Set();
+
+                // The real measure: the re-show's stream actually OPENED. Status alone is stale
+                // here (Start saw the old stream and set On before the close took it away).
+                Check.WithCustomMessage(
+                        $"round {round}: a re-show during the tail close lost its start")
+                    .That(WaitForOpens(racing, expectedOpens, 2_000)).IsTrue();
+                Check.WithCustomMessage(
+                        $"round {round}: a re-show during the tail close did not end On")
+                    .That(WaitForStatus(keepAlive, AudioSessionDiagnostics.KeepAliveStatus.On, 2_000))
+                    .IsTrue();
+            }
+        }
+        finally
+        {
+            releaseClose.Set();
+            keepAlive.Shutdown();
+            keepAlive.WorkerThread?.Join(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private static bool WaitForOpens(RacingCloseStream stream, int expected, int timeoutMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (stream.OpenCalls >= expected) return true;
+            Thread.Sleep(5);
+        }
+        return stream.OpenCalls >= expected;
+    }
+
+    private sealed class RacingCloseStream(
+        ManualResetEventSlim closeEntered, ManualResetEventSlim releaseClose) : ISilentStream
+    {
+        public int OpenCalls, PumpCalls, CloseCalls;
+        public bool BlockClose;
+
+        public bool Open() { OpenCalls++; return true; }
+        public bool Pump() { PumpCalls++; return true; }
+
+        public void Close()
+        {
+            CloseCalls++;
+            if (!BlockClose) return;
+            closeEntered.Set();
+            releaseClose.Wait(TimeSpan.FromSeconds(5)); // hard bound; the test releases it
+        }
+    }
+
+    private static bool WaitForStatus(
+        AudioSessionDiagnostics.IAudioKeepAlive keepAlive,
+        AudioSessionDiagnostics.KeepAliveStatus status,
+        int timeoutMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (keepAlive.TakeState().Status == status) return true;
+            Thread.Sleep(5);
+        }
+        return keepAlive.TakeState().Status == status;
+    }
+
+    [Fact]
     public void DefaultDeviceChange_ClosesAndReopensOnce_OnTheNewDefault()
     {
         var clock = new FakeClock();
@@ -159,6 +347,42 @@ public class AudioKeepAliveTests
         core.Start(); // a NEW show gets one fresh attempt
         core.Tick();
         Check.That(failing.OpenCalls).IsEqualTo(2);
+    }
+
+    [Fact]
+    public void ADeviceChangeAfterASpentPumpBudget_GetsAReopenAndAFreshRecovery()
+    {
+        // Review-02 N3/R2: a new default device is a new stream, so it gets its own single pump
+        // budget (review-01 F1). Without the device-branch reset, the first pump failure after
+        // the device reopen would mark the show Failed with no recovery: the owner's new device
+        // would never get its one reopen.
+        var clock = new FakeClock();
+        var lines = new List<string>();
+        var opened = new List<FakeSilentStream>();
+        var core = Core(() =>
+        {
+            var stream = new FakeSilentStream(clock) { PumpResult = false };
+            opened.Add(stream);
+            return stream;
+        }, clock, lines);
+
+        core.Start();
+        for (var i = 0; i < 25; i++) core.Tick(); // show 1 spends its budget: 2 opens, Failed
+        Check.That(opened).HasSize(2);
+
+        core.OnDefaultDeviceChanged();
+        core.Tick(); // the device-change reopen is never gated by the budget: open 3
+        Check.WithCustomMessage("a device change after a spent pump budget did not reopen the stream")
+            .That(opened).HasSize(3);
+
+        for (var i = 0; i < 25; i++) core.Tick();
+        Check.WithCustomMessage(
+                "a device change after a spent pump budget did not get its own fresh recovery "
+                + "(R2: the device-branch reset removed)")
+            .That(opened).HasSize(4);
+        Check.That(opened.ConvertAll(s => s.CloseCalls)).ContainsOnlyElementsThatMatch(c => c == 1);
+        Check.That(core.TakeState().Status).IsEqualTo(AudioSessionDiagnostics.KeepAliveStatus.Failed);
+        Check.That(lines).ContainsExactly(SilentKeepAliveCore.OpenFailureLine);
     }
 
     [Fact]
@@ -225,9 +449,12 @@ public class AudioKeepAliveTests
             .That(lines).ContainsExactly(SilentKeepAliveCore.OpenFailureLine);
 
         core.Start(); // a NEW show gets one fresh attempt
-        core.Tick();
-        Check.WithCustomMessage("a new show did not get a fresh open after the previous show failed")
-            .That(opens).IsEqualTo(3);
+        for (var i = 0; i < 25; i++) core.Tick();
+        Check.WithCustomMessage(
+                "a new show did not get a fresh open AND its own one-reopen pump budget "
+                + "(R1: the Start reset removed)")
+            .That(opens).IsEqualTo(4); // show 2: its own fresh open + its own single recovery
+        Check.That(core.TakeState().Status).IsEqualTo(AudioSessionDiagnostics.KeepAliveStatus.Failed);
     }
 
     [Fact]

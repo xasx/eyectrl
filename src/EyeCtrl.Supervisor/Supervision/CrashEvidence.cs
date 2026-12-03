@@ -77,8 +77,7 @@ internal sealed class CrashEvidence
 
     /// <summary>The production query: Windows' crash records, no older than <see cref="Lookback"/>.</summary>
     internal static string ApplicationErrorQuery =>
-        "*[System[Provider[@Name='Application Error'] and (EventID=1000) and "
-        + $"TimeCreated[timediff(@SystemTime) <= {(long)Lookback.TotalMilliseconds}]]]";
+        $"*[System[Provider[@Name='Application Error'] and (EventID=1000) and TimeCreated[timediff(@SystemTime) <= {(long)Lookback.TotalMilliseconds}]]]";
 
     /// <summary>The production reader: field values of the recent event-1000 records, newest first.</summary>
     internal static IEnumerable<IReadOnlyList<object?>> ReadRecentApplicationErrors()

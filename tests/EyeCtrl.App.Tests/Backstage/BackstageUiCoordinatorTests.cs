@@ -2,6 +2,7 @@ namespace EyeCtrl.App.Tests.Backstage;
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Messaging;
@@ -21,6 +22,7 @@ using EyeCtrl.Core.Settings;
 using EyeCtrl.Tests.TestSupport;
 using EyeCtrl.ViewModels;
 using EyeCtrl.ViewModels.Messages;
+using Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// The Backstage coordinator's screen ownership (Ticket 03): refusal while another screen-owning
@@ -113,6 +115,7 @@ public class BackstageUiCoordinatorTests
         public BackstageViewModel BackstageVm { get; }
         public BackstageUiCoordinator Coordinator { get; }
         public StrandingLedger Ledger { get; }
+        public string LedgerDir { get; }
         public List<string> Lines { get; } = new();
         public DateTime Now { get; set; } = new(2026, 11, 28, 9, 0, 0);
         public List<string> Shutdowns { get; } = new();
@@ -130,10 +133,10 @@ public class BackstageUiCoordinatorTests
             QuickActionsVm = new QuickActionsGridViewModel(new FakeQuickActionsStore(), Settings, Messenger);
             ActionMenuVm = new ActionMenuViewModel(Settings, Messenger);
             BackstageVm = new BackstageViewModel(Messenger, Settings);
-            var ledgerDir = TempTestDirectory.Create("backstage-strand");
+            LedgerDir = TempTestDirectory.Create("backstage-strand");
             Ledger = new StrandingLedger(
-                StrandingLedger.SessionMarkerPath(ledgerDir),
-                StrandingLedger.RefusedLaunchesPath(ledgerDir),
+                StrandingLedger.SessionMarkerPath(LedgerDir),
+                StrandingLedger.RefusedLaunchesPath(LedgerDir),
                 Lines.Add,
                 () => Now);
 
@@ -622,16 +625,27 @@ public class BackstageUiCoordinatorTests
     // ── Ticket 08: the exit teardown's window destruction ───────────────────────────────────
 
     /// <summary>
-    /// Regression for the owner's 2026-11-30 21:50:47 restart. <c>Application.Shutdown</c> destroys
-    /// every overlay BEFORE the Backstage coordinator's own OnExit disposal, so the cursor ring is
-    /// already closed when <see cref="BackstageUiCoordinator.OnWindowClosed"/> runs the unwind. The
-    /// ring restore used to call <c>Show()</c> on that closed window; WPF threw
+    /// Regression for the real race, forced deterministically: <c>Application.Shutdown</c> destroys
+    /// the overlays and the Backstage window in an order WPF does not promise, and in four of the
+    /// owner's five observed exits the cursor ring closed BEFORE
+    /// <see cref="BackstageUiCoordinator.OnWindowClosed"/> ran the unwind (30.11 21:50 restart,
+    /// 01.12 18:05/18:24/18:25 quits). The one clean exit (30.11 22:12) had the ring still alive.
+    /// This test does NOT rely on that timing: it closes the ring first, by construction, then
+    /// destroys the menu, for both deliberate exits the owner reaches from the cards.
+    /// <para>
+    /// The old ring restore called <c>Show()</c> on the closed window; WPF threw
     /// <see cref="InvalidOperationException"/> ("Visibility … after a Window has been closed"), the
     /// dispatcher handler did not mark it handled, and the app terminated silently — taking the
     /// owner's only input device with it. The condition must name the closed window, never catch.
+    /// The probe's <see cref="RingShowProbe.Shows"/> is the observable guard firing: 0 means the
+    /// restore was skipped, not that a throw happened to be invisible.
+    /// </para>
     /// </summary>
-    [StaFact(Timeout = 30000)]
-    public void RestartTeardown_ClosingTheRingBeforeTheMenu_DoesNotShowTheClosedRing()
+    [StaTheory(Timeout = 30000)]
+    [InlineData(BackstageViewModel.QuitCardId, BackstageWindow.QuitConfirmChoiceId, "card_quit")]
+    [InlineData(BackstageViewModel.RestartCardId, BackstageWindow.RestartChoiceId, "card_restart")]
+    public void ExitTeardown_ClosingTheRingBeforeTheMenu_DoesNotShowTheClosedRing(
+        string cardId, string choiceId, string expectedSource)
     {
         var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
         var ringClosed = false;
@@ -647,7 +661,13 @@ public class BackstageUiCoordinatorTests
             h.Coordinator.ShowBackstage();       // hides the ring, as production's open does
             Check.That(ring.IsVisible).IsFalse();
 
-            ring.Close();                        // the restart teardown closes the overlays first
+            // The owner's real gesture first: the card carries the exit source and (for Quit)
+            // invokes the shutdown. Then the teardown, in the order this test FORCES.
+            h.BackstageVm.ActivateForMouse(cardId);
+            Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+            h.BackstageVm.ActivateForMouse(choiceId);
+
+            ring.Close();                        // the teardown closes the overlay first
             ringClosed = true;
 
             // ...then BackstageWindow is destroyed. A WPF teardown failure reaches the dispatcher
@@ -659,18 +679,59 @@ public class BackstageUiCoordinatorTests
 
             Check.WithCustomMessage(
                     escaped is null
-                        ? "the restart teardown failed unexpectedly"
-                        : $"the restart teardown threw {escaped.GetType().Name}: {escaped}")
+                        ? "the exit teardown failed unexpectedly"
+                        : $"the exit teardown threw {escaped.GetType().Name}: {escaped}")
                 .That(escaped).IsNull();
             Check.That(h.Coordinator.IsOpen).IsFalse();
             Check.That(h.Modal.BackstageOpen).IsFalse();
             Check.WithCustomMessage(
                     "the unwind called Show() on the cursor ring the teardown had already closed")
                 .That(probe.Shows).IsEqualTo(0);
+            Check.That(h.Lines).Contains($"STRAND-E1 backstage_close src={expectedSource} open_ms=0");
         }
         finally
         {
             if (ringShown && !ringClosed)
+                ring.Close();
+        }
+    }
+
+    /// <summary>
+    /// The other interleaving: the ring is still alive when the menu closes (the clean 30.11 22:12
+    /// quit). The guard must NOT skip the restore unconditionally — a guard that always skips would
+    /// pass the crash test above and silently leave the owner without their cursor ring on every
+    /// normal close. This pins the live branch with the real window, not a fake.
+    /// </summary>
+    [StaFact(Timeout = 30000)]
+    public void NormalClose_WithALiveRingWindow_StillRestoresTheRing()
+    {
+        var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        try
+        {
+            ring.Show();
+            var probe = new RingShowProbe(ring);
+
+            using var h = new Harness(probe);
+            h.Coordinator.ShowBackstage();
+            Check.That(ring.IsVisible).IsFalse();
+
+            var escaped = RunTeardownBounded(
+                () => h.Coordinator.WindowForTest!.Close(),
+                () => !h.Coordinator.IsOpen && probe.Shows > 0);
+
+            Check.WithCustomMessage(
+                    escaped is null
+                        ? "the normal close failed unexpectedly"
+                        : $"the normal close threw {escaped.GetType().Name}: {escaped}")
+                .That(escaped).IsNull();
+            Check.That(h.Coordinator.IsOpen).IsFalse();
+            Check.WithCustomMessage("a live ring window must still be restored on a normal close")
+                .That(probe.Shows).IsEqualTo(1);
+            Check.That(ring.IsVisible).IsTrue();
+        }
+        finally
+        {
+            if (!ring.IsClosed)
                 ring.Close();
         }
     }
@@ -716,16 +777,22 @@ public class BackstageUiCoordinatorTests
     /// <summary>
     /// The other half of Ticket 08: a deliberate Quit or Restart reaches this handler too (the
     /// shutdown destroys the window), and the carried source must label the close. Hardcoding
-    /// <c>altf4</c> recorded the owner's 21:50:46 Restart as an external close and the sitting as
-    /// <c>end=unclean</c> — false data in the gaze-UX team's stranding instrument.
+    /// <c>altf4</c> recorded the owner's 21:50:46 Restart and the 22:12:26 Quit as external closes —
+    /// false data in the gaze-UX team's stranding instrument. The end-of-session assertion also
+    /// pins the day-summary counter and the session marker, so the instrument's END state is
+    /// checked rather than inferred.
     /// </summary>
     [StaTheory]
-    [InlineData(BackstageViewModel.QuitCardId, BackstageWindow.QuitConfirmChoiceId, "card_quit")]
-    [InlineData(BackstageViewModel.RestartCardId, BackstageWindow.RestartChoiceId, "card_restart")]
-    public void ExitTeardown_ClosingTheMenuRecordsTheCarriedSource_NotAltF4(
-        string cardId, string choiceId, string expectedSource)
+    [InlineData(BackstageViewModel.QuitCardId, BackstageWindow.QuitConfirmChoiceId, "card_quit", "bs_card_quit")]
+    [InlineData(BackstageViewModel.RestartCardId, BackstageWindow.RestartChoiceId, "card_restart", "bs_card_restart")]
+    public void ExitTeardown_ClosingTheMenuRecordsTheCarriedSource_AndTheSummaryCountsIt(
+        string cardId, string choiceId, string expectedSource, string summaryKey)
     {
         using var h = new Harness();
+        h.Ledger.StartSession();                         // writes the session marker
+        var marker = StrandingLedger.SessionMarkerPath(h.LedgerDir);
+        Check.That(File.Exists(marker)).IsTrue();
+
         h.Coordinator.ShowBackstage();
         h.BackstageVm.ActivateForMouse(cardId);
         Check.That(h.BackstageVm.IsModalOpen).IsTrue();
@@ -738,5 +805,92 @@ public class BackstageUiCoordinatorTests
         Check.WithCustomMessage("a deliberate exit was recorded as an external Alt+F4 close")
             .That(h.Lines.Any(line => line.Contains("src=altf4", StringComparison.Ordinal)))
             .IsFalse();
+
+        h.Ledger.EndSession();                           // the plan's "write stranding summary" step
+        Check.That(File.Exists(marker)).IsFalse();
+        var summary = h.Lines[^1];
+        Check.That(summary).Contains("reason=shutdown");
+        Check.That(summary).Contains($"{summaryKey}=1");
+        Check.That(summary).Contains("bs_altf4=0");
+    }
+
+    /// <summary>
+    /// The end state a Backstage quit must leave behind. The crash pre-empted OnExit entirely (the
+    /// 01.12 log has `[FTL]` with no `Shutdown` line), so this drives the production exit plan's
+    /// two load-bearing steps after the window destruction and asserts their OUTPUT:
+    /// <list type="bullet">
+    /// <item>`signal shutting down` — the real <see cref="HeartbeatPublisher"/> stamps the final
+    /// authenticated payload; with the real (quit-state) <see cref="AppRestartCoordinator"/> the
+    /// restart flag must be clear, which is what stands the Supervisor down instead of relaunching
+    /// (the supervisor's clean-exit tests cover the receiving side);</item>
+    /// <item>`write stranding summary` — the session marker is deleted and the day summary counts
+    /// the quit under <c>bs_card_quit</c>, not <c>bs_altf4</c>.</item>
+    /// </list>
+    /// The window destruction happens BEFORE the signal step, exactly as
+    /// <c>Application.Shutdown</c> orders it; that is the ordering the crash interrupted.
+    /// </summary>
+    [StaFact(Timeout = 30000)]
+    public void QuitTeardown_ReachesTheCleanShutdownSignal_AndClearsTheSessionMarker()
+    {
+        using var h = new Harness();
+        using var publisher = new HeartbeatPublisher(
+            supervised: false, pipeName: "eyectrl_watch_test_" + Guid.NewGuid().ToString("N"));
+        var restart = new AppRestartCoordinator(
+            h.Messenger,
+            h.Settings,
+            tryReachSupervisor: () => false,
+            selfRestart: () => RestartOutcome.Started,
+            shutdown: () => { },
+            reportInProgress: () => { },
+            reportUnavailable: _ => { },
+            runInBackground: work => work(),
+            postToUi: work => work(),
+            supervisorInstalled: () => false,
+            bringUp: NoBringUp(h.Settings));
+        h.Coordinator.SetRestartCoordinator(restart);
+
+        // The summary step lives inside the service-provider branch of the real plan; an empty
+        // container is enough — only the two steps named below are run.
+        using var services = new ServiceCollection().BuildServiceProvider();
+        ShutdownSequence exitPlan = ExitSequencePlan.Create(
+            new ShutdownDependencies
+            {
+                HeartbeatPublisher = publisher,
+                RestartCoordinator = restart,
+                StrandingLedger = h.Ledger,
+                ServiceProvider = services,
+            },
+            _ => { });
+        var signal = exitPlan.Steps.Single(step => step.Name == "signal shutting down");
+        var summary = exitPlan.Steps.Single(step => step.Name == "write stranding summary");
+
+        h.Ledger.StartSession();
+        var marker = StrandingLedger.SessionMarkerPath(h.LedgerDir);
+        Check.That(File.Exists(marker)).IsTrue();
+
+        h.Coordinator.ShowBackstage();
+        // The production order: Application.Shutdown destroys the window first, then OnExit runs.
+        h.Coordinator.SetShutdown(h.Coordinator.WindowForTest!.Close);
+
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.QuitCardId);
+        h.BackstageVm.ActivateForMouse(BackstageWindow.QuitConfirmChoiceId);
+
+        Check.That(StaTestPump.PumpUntil(() => !h.Coordinator.IsOpen, TimeSpan.FromSeconds(2))).IsTrue();
+        Check.That(h.Lines).Contains("STRAND-E1 backstage_close src=card_quit open_ms=0");
+
+        signal.Run();
+        summary.Run();
+
+        Check.That(File.Exists(marker)).IsFalse();
+        var daySummary = h.Lines[^1];
+        Check.That(daySummary).Contains("reason=shutdown");
+        Check.That(daySummary).Contains("bs_card_quit=1");
+        Check.That(daySummary).Contains("bs_altf4=0");
+
+        Check.That(publisher.CurrentPayload).IsNotNull();
+        Check.That(publisher.CurrentPayload!.ShuttingDown).IsTrue();
+        Check.WithCustomMessage(
+                "a Backstage quit must not ask the Supervisor to relaunch; a set restart flag is the crash-relaunch")
+            .That(publisher.CurrentPayload.RestartRequested).IsFalse();
     }
 }

@@ -782,7 +782,7 @@ public class BackstageUiCoordinatorTests
     /// pins the day-summary counter and the session marker, so the instrument's END state is
     /// checked rather than inferred.
     /// </summary>
-    [StaTheory]
+    [StaTheory(Timeout = 30000)]
     [InlineData(BackstageViewModel.QuitCardId, BackstageWindow.QuitConfirmChoiceId, "card_quit", "bs_card_quit")]
     [InlineData(BackstageViewModel.RestartCardId, BackstageWindow.RestartChoiceId, "card_restart", "bs_card_restart")]
     public void ExitTeardown_ClosingTheMenuRecordsTheCarriedSource_AndTheSummaryCountsIt(

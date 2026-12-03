@@ -616,7 +616,9 @@ public sealed class ToolbarAutoHideController
                 // samples advance (a dip costs its whole interval, never gains).
                 var runStart = Volatile.Read(ref _summonRunUs);
                 // The side depth only decides where a run STARTS; a live run is judged against the
-                // summon depth and the inner line wherever the gaze goes along the edge.
+                // summon depth and the inner line wherever the gaze goes along the edge. (For a live
+                // run the depth passed here cannot change the outcome: anything past either depth is
+                // already past the inner line, so the choice below states intent only.)
                 var pastEdge = IsPastDockedEdge(sample,
                     runStart == Unseeded ? startDepth : _timings.OffScreenMarginPx);
 

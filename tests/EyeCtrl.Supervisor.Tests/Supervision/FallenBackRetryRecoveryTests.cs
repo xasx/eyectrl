@@ -24,6 +24,8 @@ public class FallenBackRetryRecoveryTests
     {
         public int Id => id;
         public bool HasExited => true;
+        public int? ExitCode => null;
+        public bool IsStillRunning => !HasExited;
         public string? ExePath => null;
         public DateTime? StartTime => null;
         public event Action? Exited { add { } remove { } }

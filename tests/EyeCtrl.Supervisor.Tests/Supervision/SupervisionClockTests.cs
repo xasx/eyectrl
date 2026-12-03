@@ -202,6 +202,9 @@ public class SupervisionClockTests
 
         public void WireLaunchedProcess() => Actions.Add("WireLaunchedProcess");
 
+        public bool PreviousInstanceStillRunning { get; set; }
+        public bool PreviousInstanceCrashRecorded { get; set; }
+
         /// <summary>A3 fixup-01: the real countdown behind the clock's feed (M4), armed by the tests.</summary>
         public FallenBackAutoRetry AutoRetry { get; } = new();
 

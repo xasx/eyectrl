@@ -110,6 +110,12 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
     private EyeCtrlSettings _settings = null!;
     private string _appExePath = null!;
 
+    // D8: what the relaunch gate reads. The pid comes from the verified heartbeat, so it is known
+    // even when the process could not be bound (a failed Adopt).
+    private Func<bool> _appMutexExists = null!;
+    private CrashEvidence _crashEvidence = null!;
+    private int? _lastHeartbeatPid;
+
     // T05a: the App owns general.startOnBoot, so the setup window's logon toggle asks the App to
     // save it over the request channel. The delivery outlives the window: a choice parked while
     // the App is down is retried — on verified heartbeats and on the clock tick, with backoff —
@@ -278,6 +284,8 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
         var composition = SupervisorComposition.Create(_settings, settingsPath);
         _enabledTracker = composition.EnabledTracker;
         _sm = composition.Machine;
+        _appMutexExists = composition.AppAlreadyRunningProbe;
+        _crashEvidence = new CrashEvidence(_appExePath);
         // hangThresholdSeconds / startupGraceSeconds are read directly from settings in the clock-tick
         // checks (SupervisionClock.HeartbeatStale / StartupGraceElapsed, via SupervisionClock.Tick).
         _pc = new ProcessController();
@@ -412,6 +420,8 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
                 return;
             }
 
+            _lastHeartbeatPid = (int)id.Pid;
+
             // A verified heartbeat proves a running App: retry a parked StartOnBoot choice. The
             // delivery is single-flight and never waits here. Not on the final payload — that App
             // is exiting, and its successor's first heartbeat retries instead.
@@ -456,6 +466,12 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
                 {
                     WireProcessExited();
                     Log.Information("Adopted manually-launched app (pid={Pid}, exe={Exe}).", id.Pid, id.ExePath);
+                }
+                else
+                {
+                    Log.Warning(
+                        "Could not bind to the manually-launched app (pid={Pid}); its exit is not observed and it cannot be force-killed.",
+                        id.Pid);
                 }
             }
             HandleInput(new HeartbeatReceived(now));
@@ -551,6 +567,11 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
         }
     }
 
+    bool ISupervisionClockHost.PreviousInstanceStillRunning => _pc.PreviousInstanceRunning(_appMutexExists);
+
+    bool ISupervisionClockHost.PreviousInstanceCrashRecorded =>
+        _crashEvidence.HasCrashRecord(_lastHeartbeatPid, _pc.BoundProcess?.Id);
+
     void ISupervisionClockHost.WireLaunchedProcess() => WireProcessExited();
 
     void ISupervisionClockHost.TickFallenBackAutoRetry(DateTime now) => _fallenBackAutoRetry.Tick(now);
@@ -589,6 +610,12 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
                     _pendingLaunchAt = DateTime.UtcNow + delay;
                     Log.Information("LaunchApp scheduled in {Delay:F1}s (consecutiveFailures={Failures}).",
                         delay.TotalSeconds, _sm.ConsecutiveFailures);
+                    break;
+                case SupervisorCommand.RetryRefusedLaunch:
+                    _pendingLaunchAt = DateTime.UtcNow + SupervisionClock.RefusedLaunchRetryDelay;
+                    Log.Information(
+                        "Launch refused while the crashed instance is still ending (not counted as a crash); retrying in {Delay:F0}s.",
+                        SupervisionClock.RefusedLaunchRetryDelay.TotalSeconds);
                     break;
                 case SupervisorCommand.ForceKill:
                     Log.Information("ForceKill command: killing supervised process.");
@@ -715,7 +742,10 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
                 return;
             }
             Log.Information("Bound process exited (pid={Pid}).", proc.Id);
-            HandleInput(new ProcessExited(DateTime.UtcNow, proc.Id));
+            var refused = ProcessExited.IsRefusal(proc.ExitCode);
+            if (refused)
+                Log.Information("That instance was refused: another EyeCtrl holds the single-instance lock (pid={Pid}).", proc.Id);
+            HandleInput(new ProcessExited(DateTime.UtcNow, proc.Id, refused));
         }));
     }
 

@@ -570,7 +570,7 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
     bool ISupervisionClockHost.PreviousInstanceStillRunning => _pc.PreviousInstanceRunning(_appMutexExists);
 
     bool ISupervisionClockHost.PreviousInstanceCrashRecorded =>
-        _crashEvidence.HasCrashRecord(_lastHeartbeatPid, _pc.BoundProcess?.Id);
+        _crashEvidence.ReplacedInstanceCrashed(_pc.BoundProcess?.Id, _lastHeartbeatPid);
 
     void ISupervisionClockHost.WireLaunchedProcess() => WireProcessExited();
 

@@ -57,6 +57,14 @@ internal sealed class CrashEvidence
         return false;
     }
 
+    /// <summary>
+    /// Did the instance a relaunch replaces crash? Names that one instance only: the bound process,
+    /// or the last verified heartbeat's pid when none is bound (a failed Adopt). Asking about both
+    /// would let an earlier instance's record start a wait for a successor that merely hangs.
+    /// </summary>
+    public bool ReplacedInstanceCrashed(int? boundPid, int? lastHeartbeatPid) =>
+        HasCrashRecord(boundPid ?? lastHeartbeatPid);
+
     /// <summary>The pid field is an integer on current Windows; older layouts write it as hex text.</summary>
     private static int? ToPid(object? value) => value switch
     {
@@ -67,14 +75,15 @@ internal sealed class CrashEvidence
         _ => null,
     };
 
+    /// <summary>The production query: Windows' crash records, no older than <see cref="Lookback"/>.</summary>
+    internal static string ApplicationErrorQuery =>
+        "*[System[Provider[@Name='Application Error'] and (EventID=1000) and "
+        + $"TimeCreated[timediff(@SystemTime) <= {(long)Lookback.TotalMilliseconds}]]]";
+
     /// <summary>The production reader: field values of the recent event-1000 records, newest first.</summary>
     internal static IEnumerable<IReadOnlyList<object?>> ReadRecentApplicationErrors()
     {
-        var query = new EventLogQuery(
-            "Application",
-            PathType.LogName,
-            "*[System[Provider[@Name='Application Error'] and (EventID=1000) and "
-            + $"TimeCreated[timediff(@SystemTime) <= {(long)Lookback.TotalMilliseconds}]]]")
+        var query = new EventLogQuery("Application", PathType.LogName, ApplicationErrorQuery)
         {
             ReverseDirection = true,
         };

@@ -1,6 +1,8 @@
 namespace EyeCtrl.Supervisor.Tests.Supervision;
 
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using EyeCtrl.Supervisor.Supervision;
 using NFluent;
 using Xunit;
@@ -39,6 +41,34 @@ public class CrashEvidenceTests
         Check.That(With().HasCrashRecord(23764)).IsFalse();
     }
 
+    [Theory]
+    [InlineData(1, 2, 1, true)]           // the bound instance crashed
+    [InlineData(1, 2, 2, false)]          // an earlier instance's record is not the bound one's
+    [InlineData(null, 2, 2, true)]        // nothing bound (a failed Adopt): the heartbeat's pid
+    [InlineData(null, null, 2, false)]
+    public void ReplacedInstanceCrashed_AsksAboutTheOneInstanceBeingReplaced(
+        int? boundPid, int? lastHeartbeatPid, int crashedPid, bool expected)
+    {
+        var evidence = With(Record("EyeCtrl.App.exe", crashedPid));
+
+        Check.That(evidence.ReplacedInstanceCrashed(boundPid, lastHeartbeatPid)).IsEqualTo(expected);
+    }
+
+    /// <summary>D8 review-01 F2: every other test feeds records in, so a retyped provider or a
+    /// narrowed window would switch D8 off with the suite green.</summary>
+    [Fact]
+    public void TheProductionQuery_AsksForWindowsCrashRecordsOfAtLeastFiveMinutes()
+    {
+        var query = CrashEvidence.ApplicationErrorQuery;
+
+        Check.That(query).Contains("Provider[@Name='Application Error']");
+        Check.That(query).Contains("(EventID=1000)");
+        var lookback = Regex.Match(query, @"timediff\(@SystemTime\) <= (\d+)\]");
+        Check.That(lookback.Success).IsTrue();
+        Check.That(long.Parse(lookback.Groups[1].Value, CultureInfo.InvariantCulture))
+            .IsGreaterOrEqualThan((long)TimeSpan.FromMinutes(5).TotalMilliseconds);
+    }
+
     [Fact]
     public void WithNoPidToLookFor_TheLogIsNotRead()
     {
@@ -62,8 +92,7 @@ public class CrashEvidenceTests
     [Fact]
     public void TheProductionQuery_IsAcceptedByTheApplicationLog()
     {
-        var records = CrashEvidence.ReadRecentApplicationErrors().Take(1).ToList();
-
-        Check.That(records.Count).IsStrictlyLessThan(2);
+        Check.ThatCode(() => { _ = CrashEvidence.ReadRecentApplicationErrors().Take(1).ToList(); })
+            .DoesNotThrow();
     }
 }

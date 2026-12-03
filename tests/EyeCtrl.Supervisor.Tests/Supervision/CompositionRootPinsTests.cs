@@ -62,7 +62,7 @@ public class CompositionRootPinsTests
     [InlineData(@"PreviousInstanceStillRunning\s*=>\s*_pc\.PreviousInstanceRunning\(\s*_appMutexExists\s*\)\s*;")]
     [InlineData(@"_appMutexExists\s*=\s*composition\.AppAlreadyRunningProbe\s*;")]
     [InlineData(@"_crashEvidence\s*=\s*new\s+CrashEvidence\(\s*_appExePath\s*\)\s*;")]
-    [InlineData(@"_crashEvidence\.HasCrashRecord\(\s*_lastHeartbeatPid\s*,\s*_pc\.BoundProcess\?\.Id\s*\)")]
+    [InlineData(@"_crashEvidence\.ReplacedInstanceCrashed\(\s*_pc\.BoundProcess\?\.Id\s*,\s*_lastHeartbeatPid\s*\)\s*;")]
     [InlineData(@"if\s*\(id\s*==\s*null\)\s*\{[^}]*\}\s*_lastHeartbeatPid\s*=\s*\(int\)id\.Pid\s*;")]
     [InlineData(@"var\s+refused\s*=\s*ProcessExited\.IsRefusal\(\s*proc\.ExitCode\s*\)\s*;")]
     [InlineData(@"case\s+SupervisorCommand\.RetryRefusedLaunch\s*:\s*_pendingLaunchAt\s*=\s*DateTime\.UtcNow\s*\+\s*SupervisionClock\.RefusedLaunchRetryDelay\s*;")]

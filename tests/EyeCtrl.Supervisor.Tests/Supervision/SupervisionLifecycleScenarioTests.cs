@@ -53,7 +53,15 @@ public class SupervisionLifecycleScenarioTests
         /// <summary>The probe reports a holder although a launch would succeed.</summary>
         public bool ProbeStuck { get; set; }
         bool ISupervisionClockHost.PreviousInstanceStillRunning => ProbeStuck || (LockVisible && LockHeld);
-        bool ISupervisionClockHost.PreviousInstanceCrashRecorded => CrashRecorded;
+        /// <summary>When set, crash records are looked up by pid through the production
+        /// <see cref="CrashEvidence"/>, as <c>SupervisorApp</c> does, instead of the flag.</summary>
+        public CrashEvidence? Evidence { get; init; }
+        /// <summary>The pid of the bound process; null when none is bound (a failed Adopt).</summary>
+        public int? BoundPid { get; private set; }
+        public int? LastHeartbeatPid { get; private set; }
+        public int NextLaunchPid { get; set; } = 5000;
+        bool ISupervisionClockHost.PreviousInstanceCrashRecorded =>
+            Evidence?.ReplacedInstanceCrashed(BoundPid, LastHeartbeatPid) ?? CrashRecorded;
         public int RefusedLaunches { get; private set; }
         public int SuccessfulLaunches { get; private set; }
 
@@ -74,8 +82,9 @@ public class SupervisionLifecycleScenarioTests
 
         /// <summary>SupervisorApp.OnHeartbeatReceived: offer adoption (the MACHINE gates it on
         /// enabled, ticket 06-F2), bind only when accepted, then feed the heartbeat.</summary>
-        public void Heartbeat()
+        public void Heartbeat(int? fromPid = null)
         {
+            LastHeartbeatPid = fromPid ?? BoundPid ?? LastHeartbeatPid;
             if (Machine.State == SupervisorState.IdleWatch)
             {
                 Handle(new AdoptRequest(Now));
@@ -184,6 +193,7 @@ public class SupervisionLifecycleScenarioTests
             KillInitiated = false;
             if (LaunchThrows) return LaunchAttemptResult.Failed;
             Bound = true;
+            BoundPid = NextLaunchPid++;
             if (LockHeld) { RefusedLaunches++; _refusalPending = true; }
             else SuccessfulLaunches++;
             return LaunchAttemptResult.Started;
@@ -677,6 +687,33 @@ public class SupervisionLifecycleScenarioTests
         Check.That(h.Kills).IsEqualTo(0);
         Check.That(h.SuccessfulLaunches).IsEqualTo(1);
         Check.That(h.State).IsEqualTo(SupervisorState.Launching);
+    }
+
+    /// <summary>D8 review-01 F1: the crashed instance's record must not count for its successor. The
+    /// relaunched instance hangs before its first heartbeat (no crash of its own) and cannot be
+    /// killed: that is a hang, and the owner must not wait 120 s for it.</summary>
+    [Fact]
+    public void Scenario25_RelaunchedInstanceHangsBeforeItsFirstHeartbeat_IsNotWaitedFor()
+    {
+        const int crashedPid = 23764;
+        var records = new[] { new object?[] { "EyeCtrl.App.exe", 0, 0, 0, 0, 0, 0, 0, crashedPid } };
+        var h = new Harness { Evidence = new CrashEvidence(@"C:\EyeCtrl\EyeCtrl.App.exe", () => records) };
+        h.Heartbeat(fromPid: crashedPid);                    // manually started; Adopt failed
+        h.Run(2);
+
+        h.LockHeldUntil = h.Now.AddSeconds(40);              // WER holds the crashed instance
+        h.Run(45);
+        Check.That(h.SuccessfulLaunches).IsEqualTo(1);       // waited, then launched the successor
+        Check.That(h.RefusedLaunches).IsEqualTo(0);
+
+        var successorStarted = h.TickCount;
+        h.LockHeldUntil = DateTime.MaxValue;                 // it hangs holding the lock
+        h.Run(300);
+
+        Check.That(h.State).IsEqualTo(SupervisorState.FallenBack);
+        // The 60 s startup grace, then the ordinary backoff: no 120 s wait on top.
+        Check.WithCustomMessage($"fell back {h.FallenBackAtTick - successorStarted} ticks later")
+            .That(h.FallenBackAtTick!.Value - successorStarted).IsStrictlyLessThan(90);
     }
 
     /// <summary>D8: a refused instance beside one that is heartbeating is not a crash.</summary>

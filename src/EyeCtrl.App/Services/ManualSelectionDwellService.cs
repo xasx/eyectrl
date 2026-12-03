@@ -58,14 +58,19 @@ public class ManualSelectionDwellService : IDisposable
     private long? _lastFedTimestamp;
     private bool _outsideBounds;
 
-    // The no-seat auto-close. _seatHasFormed is a SESSION flag: set when the anchor seats, reset
-    // ONLY by OnManualSelectionStarted (a recapture keeps it), so once the session has seated the
-    // magnifier is never auto-closed — not after a hold/bounds release, not on any later excursion
-    // (MG1/MG2b). _noSeatOutSince is the device timestamp of the first sample of the current run
-    // BEYOND the rim plus NoSeatCloseMarginLogical; null while at or inside that outer radius,
-    // during the grace and after a close. The run is measured on device timestamps only: a stalled
-    // or coalesced frame source cannot make the wall clock fire it.
+    // The no-seat auto-close. _seatHasFormed and _recaptureFired are SESSION flags: _seatHasFormed
+    // is set when the anchor seats, _recaptureFired when a Recapture fires — a deliberate act, the
+    // same as a seat (MG3-3). Both are reset ONLY by OnManualSelectionStarted (a recapture keeps
+    // them), so once the session has seated or been re-shot the magnifier is never auto-closed —
+    // not after a hold/bounds release, not on any later excursion (MG1/MG2b). _noSeatOutSince is
+    // the device timestamp of the first sample of the current run BEYOND the rim plus
+    // NoSeatCloseMarginLogical; null while at or inside that outer radius, during the grace and
+    // after a close. The run is measured on device timestamps only: a stalled or coalesced frame
+    // source cannot make the wall clock fire it. _recaptureCount counts the session's recaptures
+    // for the ungated recapture line.
     private bool _seatHasFormed;
+    private bool _recaptureFired;
+    private int _recaptureCount;
     private long? _noSeatOutSince;
     private bool _noSeatCloseSent;
 
@@ -132,6 +137,8 @@ public class ManualSelectionDwellService : IDisposable
         _manualSelectionStartTimestamp = 0;
         _outsideBounds = false;
         _seatHasFormed = false;
+        _recaptureFired = false;
+        _recaptureCount = 0;
         _noSeatOutSince = null;
         _noSeatCloseSent = false;
         _magnifierEdgeTargets = ManualSelectionEdgeButtons.Targets(
@@ -211,10 +218,21 @@ public class ManualSelectionDwellService : IDisposable
     /// anchor mark must not be left pointing at content that no longer exists. Deliberately WITHOUT
     /// tearing down and recreating the target/session itself (geometry, radius, registry
     /// registration) — that stays exactly as it is; ticket 4 owns the targeting rule.
+    ///
+    /// <para>
+    /// A fired recapture is a deliberate act like a seat: it switches the no-seat auto-close off
+    /// for the rest of the session (<see cref="_recaptureFired"/>, MG3-3) and writes one ungated
+    /// INF line counting the session's recaptures, so a sitting can see it even when
+    /// diagnostics.logRingEvents is off.
+    /// </para>
     /// </summary>
     private void OnRecapture()
     {
         if (!_isActive || _dwellDetector == null) return;
+
+        _recaptureCount++;
+        _recaptureFired = true;
+        _logger.LogInformation("Magnifier recaptured (n={Count})", _recaptureCount);
 
         var hadAnchor = _anchor is not null;
         LogReset("recapture", _anchor);
@@ -336,10 +354,11 @@ public class ManualSelectionDwellService : IDisposable
 
     /// <summary>
     /// The no-seat auto-close. It runs on every sample that fails the plain-rim bounds check, so it
-    /// can only ever start after the grace period, and it is a no-op once the session has seated.
-    /// With no seat yet and <see cref="ManualSelectionSettings.NoSeatCloseMs"/> above 0, a
-    /// continuous run beyond the rim PLUS <see cref="ManualSelectionSettings.NoSeatCloseMarginLogical"/>
-    /// that reaches the threshold closes the magnifier ONCE, through the same message the ✕ sends.
+    /// can only ever start after the grace period, and it is a no-op once the session has seated or
+    /// a Recapture has fired. With no seat yet and <see cref="ManualSelectionSettings.NoSeatCloseMs"/>
+    /// above 0, a continuous run beyond the rim PLUS
+    /// <see cref="ManualSelectionSettings.NoSeatCloseMarginLogical"/> that reaches the threshold
+    /// closes the magnifier ONCE, through the same message the ✕ sends.
     /// The plain rim stays the bounds boundary (its reset is untouched); the margin only keeps a
     /// hover just past the rim — the user still aiming — from counting as leaving, and a sample on
     /// the magnifier's own Recapture disc counts as still here too (see
@@ -349,7 +368,7 @@ public class ManualSelectionDwellService : IDisposable
     /// </summary>
     private void MaybeCloseNoSeat(PhysicalPoint pt, long ts)
     {
-        if (_seatHasFormed || _noSeatCloseSent) return;
+        if (_seatHasFormed || _recaptureFired || _noSeatCloseSent) return;
 
         var thresholdMs = _settings.ManualSelection.NoSeatCloseMs;
         if (thresholdMs <= 0)

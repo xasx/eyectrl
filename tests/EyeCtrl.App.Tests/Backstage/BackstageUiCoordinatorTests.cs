@@ -61,6 +61,39 @@ public class BackstageUiCoordinatorTests
         public void SetPinned(bool pinned) { }
     }
 
+    /// <summary>
+    /// A REAL ring window behind the overlay seam, counting the restores it is asked to perform and
+    /// then delegating to the window. Ticket 08's regression needs the real WPF lifetime: after the
+    /// window is closed, the delegated <c>Show()</c> is what throws the production
+    /// <see cref="InvalidOperationException"/>, and a restore the unwind must not attempt shows up as
+    /// a non-zero <see cref="Shows"/> even though the closed window's own IsVisible is false either way.
+    /// The lifetime capability is delegated too, so the production condition sees the real window's
+    /// state rather than being masked by this seam object.
+    /// </summary>
+    private sealed class RingShowProbe : ICursorCircleOverlay, IOverlayWindowLifetime
+    {
+        private readonly CursorCircleWindow _window;
+
+        public RingShowProbe(CursorCircleWindow window) => _window = window;
+
+        public int Shows { get; private set; }
+
+        public bool IsClosed => _window.IsClosed;
+
+        public void Show()
+        {
+            Shows++;
+            ((ICursorCircleOverlay)_window).Show();
+        }
+
+        public void Hide() => ((ICursorCircleOverlay)_window).Hide();
+        public void UpdatePosition(PhysicalPoint point) => ((ICursorCircleOverlay)_window).UpdatePosition(point);
+        public void MoveTo(PhysicalPoint point, bool glide) => ((ICursorCircleOverlay)_window).MoveTo(point, glide);
+        public void UpdateAppearance(CursorSettings settings) =>
+            ((ICursorCircleOverlay)_window).UpdateAppearance(settings);
+        public void SetPinned(bool pinned) => ((ICursorCircleOverlay)_window).SetPinned(pinned);
+    }
+
     private sealed class Harness : IDisposable
     {
         public EyeCtrlSettings Settings { get; }
@@ -85,7 +118,7 @@ public class BackstageUiCoordinatorTests
         public List<string> Shutdowns { get; } = new();
         public bool ExerciseActive { get; set; }
 
-        public Harness()
+        public Harness(ICursorCircleOverlay? cursorCircleOverride = null)
         {
             WpfApplicationGate.EnsureApplicationWithTokens();
             Settings = new EyeCtrlSettings();
@@ -105,7 +138,7 @@ public class BackstageUiCoordinatorTests
                 () => Now);
 
             var overlayManager = TestFakes.MakeOverlayManager(
-                cursorCircle: Cursor,
+                cursorCircle: cursorCircleOverride ?? Cursor,
                 toolbar: ToolbarOverlay,
                 glassBackdrop: Backdrop);
 
@@ -584,5 +617,126 @@ public class BackstageUiCoordinatorTests
         Check.That(h.Coordinator.IsOpen).IsFalse();
         Check.That(h.Modal.BackstageOpen).IsFalse();
         Check.That(h.Cursor.Shows).IsEqualTo(1);
+    }
+
+    // ── Ticket 08: the exit teardown's window destruction ───────────────────────────────────
+
+    /// <summary>
+    /// Regression for the owner's 2026-11-30 21:50:47 restart. <c>Application.Shutdown</c> destroys
+    /// every overlay BEFORE the Backstage coordinator's own OnExit disposal, so the cursor ring is
+    /// already closed when <see cref="BackstageUiCoordinator.OnWindowClosed"/> runs the unwind. The
+    /// ring restore used to call <c>Show()</c> on that closed window; WPF threw
+    /// <see cref="InvalidOperationException"/> ("Visibility … after a Window has been closed"), the
+    /// dispatcher handler did not mark it handled, and the app terminated silently — taking the
+    /// owner's only input device with it. The condition must name the closed window, never catch.
+    /// </summary>
+    [StaFact(Timeout = 30000)]
+    public void RestartTeardown_ClosingTheRingBeforeTheMenu_DoesNotShowTheClosedRing()
+    {
+        var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        var ringClosed = false;
+        var ringShown = false;
+        RingShowProbe probe;
+        try
+        {
+            ring.Show();                         // the app-lifetime ring exists
+            ringShown = true;
+            probe = new RingShowProbe(ring);
+
+            using var h = new Harness(probe);
+            h.Coordinator.ShowBackstage();       // hides the ring, as production's open does
+            Check.That(ring.IsVisible).IsFalse();
+
+            ring.Close();                        // the restart teardown closes the overlays first
+            ringClosed = true;
+
+            // ...then BackstageWindow is destroyed. A WPF teardown failure reaches the dispatcher
+            // rather than this call, and an unhandled one kills the test host (exactly what it did
+            // to the App); capture it here and make it an ordinary bounded test failure.
+            var escaped = RunTeardownBounded(
+                () => h.Coordinator.WindowForTest!.Close(),
+                () => !h.Coordinator.IsOpen);
+
+            Check.WithCustomMessage(
+                    escaped is null
+                        ? "the restart teardown failed unexpectedly"
+                        : $"the restart teardown threw {escaped.GetType().Name}: {escaped}")
+                .That(escaped).IsNull();
+            Check.That(h.Coordinator.IsOpen).IsFalse();
+            Check.That(h.Modal.BackstageOpen).IsFalse();
+            Check.WithCustomMessage(
+                    "the unwind called Show() on the cursor ring the teardown had already closed")
+                .That(probe.Shows).IsEqualTo(0);
+        }
+        finally
+        {
+            if (ringShown && !ringClosed)
+                ring.Close();
+        }
+    }
+
+    /// <summary>
+    /// Runs a window teardown and returns the first exception it produced, whether it surfaced
+    /// synchronously or as a dispatcher-unhandled exception (WPF delivers a Closed-handler throw
+    /// that way when the close runs inside a dispatcher operation). The handler marks it handled so
+    /// an unfixed build fails THIS test instead of killing the shared test host; the pump is bounded
+    /// so a wedged teardown fails in seconds instead of holding the machine's test gate.
+    /// </summary>
+    private static Exception? RunTeardownBounded(Action teardown, Func<bool> completed)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        Exception? captured = null;
+        DispatcherUnhandledExceptionEventHandler handler = (_, e) =>
+        {
+            captured ??= e.Exception;
+            e.Handled = true;
+        };
+        dispatcher.UnhandledException += handler;
+        try
+        {
+            try
+            {
+                teardown();
+            }
+            catch (Exception ex)
+            {
+                captured ??= ex;
+            }
+
+            StaTestPump.PumpUntil(() => completed() || captured is not null, TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            dispatcher.UnhandledException -= handler;
+        }
+
+        return captured;
+    }
+
+    /// <summary>
+    /// The other half of Ticket 08: a deliberate Quit or Restart reaches this handler too (the
+    /// shutdown destroys the window), and the carried source must label the close. Hardcoding
+    /// <c>altf4</c> recorded the owner's 21:50:46 Restart as an external close and the sitting as
+    /// <c>end=unclean</c> — false data in the gaze-UX team's stranding instrument.
+    /// </summary>
+    [StaTheory]
+    [InlineData(BackstageViewModel.QuitCardId, BackstageWindow.QuitConfirmChoiceId, "card_quit")]
+    [InlineData(BackstageViewModel.RestartCardId, BackstageWindow.RestartChoiceId, "card_restart")]
+    public void ExitTeardown_ClosingTheMenuRecordsTheCarriedSource_NotAltF4(
+        string cardId, string choiceId, string expectedSource)
+    {
+        using var h = new Harness();
+        h.Coordinator.ShowBackstage();
+        h.BackstageVm.ActivateForMouse(cardId);
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+        h.BackstageVm.ActivateForMouse(choiceId);        // carries the source; no coordinator => no exit
+
+        h.Coordinator.WindowForTest!.Close();            // the exit's window destruction
+
+        Check.That(h.Coordinator.IsOpen).IsFalse();
+        Check.That(h.Lines).Contains($"STRAND-E1 backstage_close src={expectedSource} open_ms=0");
+        Check.WithCustomMessage("a deliberate exit was recorded as an external Alt+F4 close")
+            .That(h.Lines.Any(line => line.Contains("src=altf4", StringComparison.Ordinal)))
+            .IsFalse();
     }
 }

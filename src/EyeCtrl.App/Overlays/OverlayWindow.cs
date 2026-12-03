@@ -5,10 +5,11 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using EyeCtrl.App.Services;
 using EyeCtrl.Controls.Theme;
 using Serilog;
 
-public class OverlayWindow : Window
+public class OverlayWindow : Window, IOverlayWindowLifetime
 {
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
@@ -62,9 +63,20 @@ public class OverlayWindow : Window
     {
         FontFamily = Tokens.FontStandard;
         IsVisibleChanged += OnOverlayVisibleChanged;
+        Closed += (_, _) => IsClosed = true;
     }
 
     public bool IsClickThrough { get; init; }
+
+    /// <summary>
+    /// True once WPF has closed this window. A coordinator restoring an overlay from a lifetime
+    /// path (Backstage's ring restore during an exit teardown) names this state before calling
+    /// <c>Show</c>: WPF throws <see cref="InvalidOperationException"/> for any show or visibility
+    /// write on a closed window, and the app's dispatcher handler deliberately does not mark that
+    /// exception handled. Set from the window's own <see cref="Window.Closed"/> event, so it cannot
+    /// disagree with WPF about the one state that makes the window unusable.
+    /// </summary>
+    public bool IsClosed { get; private set; }
 
     /// <summary>
     /// Whether this window joins the UIAccess z-band (ZBID_UIACCESS, band 2) when its HWND is

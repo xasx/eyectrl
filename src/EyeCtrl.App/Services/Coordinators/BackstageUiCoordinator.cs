@@ -390,8 +390,15 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         // An unexpected close (Alt+F4, the OS): release the claims exactly once. The window has
         // already run its own OnClosed (notices unregistered, VM detached), so the unwind must not
         // call Hide/Close on it again — WPF refuses window operations after Closed.
+        //
+        // A deliberate Quit or Restart reaches this same handler: the exit destroys the window,
+        // and the carried card source labels that close. `altf4` therefore means what it says —
+        // a close with no card behind it. Hardcoding it here recorded every Backstage restart as
+        // `backstage_close src=altf4` and the sitting as `end=unclean` (2026-11-30 21:50:47).
         if (_open)
-            UnwindOpening(windowAlreadyClosed: true, closeSource: StrandingLedger.BackstageSources.AltF4);
+            UnwindOpening(
+                windowAlreadyClosed: true,
+                closeSource: _pendingExitSource ?? StrandingLedger.BackstageSources.AltF4);
     }
 
     private void OnSupervisionStateChanged() => _window?.RefreshStatus();
@@ -577,7 +584,8 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     /// Releases every claim the menu holds while open. One path for the open unwind, the
     /// uninstall hide and a failed restore, so the three can never diverge: the flag, the fixation
     /// claim, both holder names, the toolbar re-arm and the ring restore. Every release tolerates a
-    /// claim that was never taken.
+    /// claim that was never taken; the ring restore additionally tolerates a ring whose WINDOW has
+    /// already closed, which is not a claim state and is why it has its own condition.
     /// </summary>
     private void ReleaseBackstageClaims(EventCoordinationContext context)
     {
@@ -589,12 +597,20 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         if (context.OverlayManager.Toolbar.IsOnScreen)
             context.ToolbarVM.SetActive(true, freshEntry: true);
 
-        if (context.CursorVM.IsVisible
+        // The exit teardown closes every overlay BEFORE this unwind runs (the shutdown destroys
+        // the windows, then BackstageWindow's Closed handler reaches here). CursorVM.IsVisible
+        // tracks the view model, not that window, so it is still true while the ring window is
+        // already closed — and Show() on it throws InvalidOperationException, which took the app
+        // down on the owner's 2026-11-30 restart. The condition names the window state; the ring
+        // is left alone because there is nothing legal left to restore.
+        var cursorCircle = context.OverlayManager.CursorCircle;
+        if (cursorCircle is not IOverlayWindowLifetime { IsClosed: true }
+            && context.CursorVM.IsVisible
             && !_modal.SettingsOpen
             && !_modal.ProbeOpen
             && !_modal.GuideOpen)
         {
-            context.OverlayManager.CursorCircle.Show();
+            cursorCircle.Show();
         }
     }
 

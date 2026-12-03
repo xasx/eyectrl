@@ -1518,6 +1518,138 @@ public class ManualSelectionDwellServiceTests
             .That(close.Count).IsEqualTo(0);
     }
 
+    /// <summary>R1 (MG3-3): a fired Recapture switches the no-seat auto-close off for the rest of
+    /// the session, like a seat. No anchor has seated when the recapture fires (one post-grace
+    /// sample is not enough to seat), then the gaze stays beyond rim + margin, off the camera disc,
+    /// for three thresholds. Geometry is relative to the Recapture disc so a smaller runner
+    /// exercises the same layout: the session centre is 600 px left of the disc, and the gaze
+    /// another 600 px left of that — beyond the disc's own rim + margin and on no disc.</summary>
+    [Fact]
+    public void Recapture_Unseated_ThenOutOfRimForThreeThresholds_NeverCloses()
+    {
+        var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
+            .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+        var centre = new PhysicalPoint(recapture.Center.X - 600, recapture.Center.Y);
+        var elsewhere = new PhysicalPoint(centre.X - 600, centre.Y);
+        StartSession(centre, centre);
+        var close = new CloseRecorder(_messenger);
+
+        for (var i = 0; i < FirstPostGraceSampleIndex; i++)
+            SendGaze(centre, i);                                // 0–250 ms: the initial grace
+        SendGaze(centre, FirstPostGraceSampleIndex);            // 300 ms: one post-grace sample — no seat
+        _messenger.Send(new ManualSelectionRecaptureMessage()); // the recapture, after the grace
+
+        var next = FirstPostGraceSampleIndex + 1;
+        for (var i = 0; i < FirstPostGraceSampleIndex; i++)
+            SendGaze(centre, next + i);                         // the recapture's new grace
+
+        for (var i = 0; i < 60; i++)
+            SendGaze(elsewhere, next + FirstPostGraceSampleIndex + i);  // 3 s: three thresholds
+
+        Check.WithCustomMessage("MG3-3: after a fired recapture the magnifier must not auto-close.")
+            .That(close.Count).IsEqualTo(0);
+    }
+
+    /// <summary>R2: the regression twin of R1 — the same session and geometry without a Recapture
+    /// still closes at the threshold, as before. One sample before it: no close.</summary>
+    [Fact]
+    public void NoRecapture_SameSession_OutOfRimForTheThreshold_Closes()
+    {
+        var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
+            .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+        var centre = new PhysicalPoint(recapture.Center.X - 600, recapture.Center.Y);
+        var elsewhere = new PhysicalPoint(centre.X - 600, centre.Y);
+        StartSession(centre, centre);
+        var close = new CloseRecorder(_messenger);
+
+        for (var i = 0; i < FirstPostGraceSampleIndex; i++)
+            SendGaze(centre, i);                                // 0–250 ms: the initial grace
+        SendGaze(centre, FirstPostGraceSampleIndex);            // 300 ms: one post-grace sample — no seat
+
+        var next = FirstPostGraceSampleIndex + 1;
+        for (var i = 0; i < 20; i++)
+            SendGaze(elsewhere, next + i);                      // 950 ms out of the rim
+        Check.WithCustomMessage("One sample before the threshold no close may be sent.")
+            .That(close.Count).IsEqualTo(0);
+
+        SendGaze(elsewhere, next + 20);                         // 1000 ms out: the threshold
+        Check.That(close.Count).IsEqualTo(1);
+        Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
+    }
+
+    /// <summary>R3: the recapture flag is per session. Session 1 recaptures and is held open;
+    /// session 2 starts with the flag reset (OnManualSelectionStarted owns the reset) and closes
+    /// after its own full threshold — a flag cleared by OnManualSelectionEnded or never reset by a
+    /// new Start would leak session 1's immunity into session 2.</summary>
+    [Fact]
+    public void RecaptureFired_IsPerSession_ANewSessionStillCloses()
+    {
+        var recapture = ManualSelectionEdgeButtons.Targets(_settings.Dwell.ManualSelectionSideButtonDwellMs)
+            .Single(t => t.Id == ManualSelectionEdgeButtons.RecaptureId);
+        var centre = new PhysicalPoint(recapture.Center.X - 600, recapture.Center.Y);
+        var elsewhere = new PhysicalPoint(centre.X - 600, centre.Y);
+        StartSession(centre, centre);
+        var close = new CloseRecorder(_messenger);
+
+        for (var i = 0; i < FirstPostGraceSampleIndex; i++)
+            SendGaze(centre, i);
+        SendGaze(centre, FirstPostGraceSampleIndex);
+        _messenger.Send(new ManualSelectionRecaptureMessage());
+
+        var next = FirstPostGraceSampleIndex + 1;
+        for (var i = 0; i < FirstPostGraceSampleIndex; i++)
+            SendGaze(centre, next + i);
+        next += FirstPostGraceSampleIndex;
+        for (var i = 0; i < 60; i++)
+            SendGaze(elsewhere, next + i);                      // 3 s: still held open
+        Check.WithCustomMessage("Session 1 fired a recapture: it must stay open.")
+            .That(close.Count).IsEqualTo(0);
+
+        next += 60;
+        _messenger.Send(new EndManualSelectionMessage());
+        StartSession(centre, centre);
+
+        for (var i = 0; i < FirstPostGraceSampleIndex; i++)
+            SendGaze(centre, next + i);                         // session 2's grace
+        var sessionTwoOut = next + FirstPostGraceSampleIndex + 1;
+        SendGaze(centre, next + FirstPostGraceSampleIndex);
+
+        for (var i = 0; i < 20; i++)
+            SendGaze(elsewhere, sessionTwoOut + i);             // 950 ms out
+        Check.WithCustomMessage("Session 2 has no recapture: it is still short of the threshold.")
+            .That(close.Count).IsEqualTo(0);
+
+        SendGaze(elsewhere, sessionTwoOut + 20);                // session 2's own threshold
+        Check.That(close.Count).IsEqualTo(1);
+        Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
+    }
+
+    /// <summary>R4: every recapture writes one ungated INF line, n counting 1, 2, 3 in the
+    /// session — and it appears with diagnostics.logRingEvents OFF (the default). The gated dwell
+    /// lines stay absent, so the new line is not the gated channel.</summary>
+    [Fact]
+    public void Recapture_LogsOneUngatedInfoLinePerRecapture()
+    {
+        Check.That(_settings.Diagnostics.LogRingEvents).IsFalse();
+        StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
+
+        for (var i = 0; i < 3; i++)
+        {
+            _messenger.Send(new ManualSelectionRecaptureMessage());
+            SendGaze(new PhysicalPoint(500, 500), i);           // keep the session live between them
+        }
+
+        var lines = _log.Lines
+            .Where(l => l.StartsWith("Magnifier recaptured", StringComparison.Ordinal))
+            .ToList();
+        Check.That(lines).ContainsExactly(
+            "Magnifier recaptured (n=1)",
+            "Magnifier recaptured (n=2)",
+            "Magnifier recaptured (n=3)");
+        Check.WithCustomMessage("The recapture line is ungated; the dwell diagnostics are not.")
+            .That(_log.MagnifierLines()).IsEmpty();
+    }
+
     /// <summary>T9: the close is sent once; out-of-rim samples that keep arriving before the
     /// session ends must not re-send it.</summary>
     [Fact]
@@ -1598,13 +1730,18 @@ public class ManualSelectionDwellServiceTests
     }
 
     /// <summary>
-    /// F1 (review-01 probe): a no-seat run open when a recapture fires must not survive the new
-    /// grace. The grace samples go back inside and return before the bounds check, so nothing can
-    /// clear the run there — the recapture itself must. Without that clear, the first post-grace
-    /// out sample at 1400 ms closes against the stale 300 ms start.
+    /// F1 (review-01 probe), re-read for MG3-3: a no-seat run open when a recapture fires must not
+    /// survive the new grace, and — because a fired recapture is now a deliberate act like a seat —
+    /// no later out-of-rim sample may close it either. The old positive tail (the fresh run closing
+    /// at 2400 ms) is deliberately gone: it would contradict the new rule. The timer-restart
+    /// semantics it also observed are pinned WITHOUT a recapture by
+    /// <see cref="NoSeat_BackInsideTheRim_RestartsTheTimer"/> (back inside the rim) and
+    /// <see cref="BeyondTheMarginThenBackInsideIt_ClearsTheTimer"/> (back inside the margin); there
+    /// is no non-recapture path that restarts the grace while keeping a live run, so the recapture
+    /// is the only stale-timer case left, and it is now closed for the session by the flag.
     /// </summary>
     [Fact]
-    public void ReviewProbe_RecaptureMidRun_DoesNotCarryTheStaleTimer()
+    public void ReviewProbe_RecaptureMidRun_ThenOutForThreeThresholds_NeverCloses()
     {
         StartSession(new PhysicalPoint(500, 500), new PhysicalPoint(500, 500));
         var close = new CloseRecorder(_messenger);
@@ -1625,19 +1762,16 @@ public class ManualSelectionDwellServiceTests
         SendGaze(new PhysicalPoint(1000, 500), 28);
 
         Check.WithCustomMessage(
-                "REVIEW PROBE: the first out sample after a recapture's grace must not close the magnifier.")
+                "The first out sample after a recapture's grace must not close the magnifier.")
             .That(close.Count).IsEqualTo(0);
 
-        // R5 (the review probe's positive tail): the recapture RESETS the run; it must not disable
-        // the close (mutant N7). A fresh run from 1400 ms closes at 2400 ms.
-        for (var i = 29; i <= 47; i++)
+        // MG3-3: three full thresholds of continuous out-of-rim gaze still must not close it.
+        for (var i = 29; i <= 28 + 60; i++)
             SendGaze(new PhysicalPoint(1000, 500), i);
-        Check.WithCustomMessage("950 ms into the fresh run: still no close.")
-            .That(close.Count).IsEqualTo(0);
 
-        SendGaze(new PhysicalPoint(1000, 500), 48);         // 2400 ms: 1000 ms after the recapture's run start
-        Check.That(close.Count).IsEqualTo(1);
-        Check.That(close.Reasons[0]).IsEqualTo(MagnifierCloseReasons.NoSeat);
+        Check.WithCustomMessage(
+                "A fired recapture must keep the magnifier open for the rest of the session.")
+            .That(close.Count).IsEqualTo(0);
     }
 
     /// <summary>F2 (a): an unseated session aiming at the Recapture disc — beyond rim + margin —

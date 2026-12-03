@@ -63,6 +63,26 @@ public interface IRingQuantizationInstrument
     void ReportQuantization();
 }
 
+/// <summary>
+/// The lifetime state of a REAL overlay window. WPF refuses <c>Show</c>, <c>Hide</c> and
+/// <c>Visibility</c> writes after a window has closed, and a coordinator's teardown can run after
+/// the exit has already closed the overlays — Backstage's 2026-11-30 restart did exactly that. A
+/// consumer that restores an overlay from a lifetime path asks this first.
+/// <para>
+/// Deliberately separate from each overlay's behaviour seam, the same shape as
+/// <see cref="IRingQuantizationInstrument"/>: window lifetime is a capability only the real window
+/// has, so a seam fake is correctly treated as a live window and needs no member it cannot answer.
+/// </para>
+/// </summary>
+public interface IOverlayWindowLifetime
+{
+    /// <summary>
+    /// True once WPF has closed the window. No show, hide or visibility write may follow; the only
+    /// correct action is to leave the overlay alone.
+    /// </summary>
+    bool IsClosed { get; }
+}
+
 /// <summary>The always-visible gaze cursor ring.</summary>
 public interface ICursorCircleOverlay
 {

@@ -16,6 +16,9 @@ public class DwellSettingsDefaultsTests
         Check.That(dwell.ToolbarButtonDwellMs).IsEqualTo(700);
         Check.That(dwell.KeyboardKeyDwellMs).IsEqualTo(450);
         Check.That(dwell.KeyboardPredictionDwellMs).IsEqualTo(500);
+        // F24 (owner choice G): a word completion gets the longer look by default; next-word
+        // suggestions keep the 500 above.
+        Check.That(dwell.KeyboardCompletionDwellMs).IsEqualTo(700);
         Check.That(dwell.DragReleaseButtonDwellMs).IsEqualTo(600);
         Check.That(dwell.DragRightEdgeButtonDwellMs).IsEqualTo(600);
     }

@@ -21,6 +21,24 @@ public partial class DwellSettings : ObservableObject, IValidatable
     /// <summary>Dwell time in milliseconds for prediction suggestion buttons. Valid range: 300–1500.</summary>
     [ObservableProperty] private int _keyboardPredictionDwellMs = 500;
     /// <summary>
+    /// Dwell time in milliseconds for a suggestion that COMPLETES a word already started (the bar
+    /// has at least one typed letter, E1's <c>prefixlen ≥ 1</c>). Next-word suggestions — nothing
+    /// typed yet, after a Space or after a pick — keep <see cref="KeyboardPredictionDwellMs"/>.
+    /// F24/option G: a longer look for completions cuts the reading-time picks the F23 replay
+    /// found, while the F7 chain fast lane is untouched. Valid range: 300–1500.
+    /// <para>
+    /// The dwell actually used is <c>max(KeyboardCompletionDwellMs, KeyboardPredictionDwellMs)</c>,
+    /// the same bounded-by-a-neighbour pattern as <c>TaskSwitcherTileDwellMs</c>: a completion is
+    /// never quicker than a next-word suggestion, whatever the two sliders say. Adaptation maps
+    /// each target's registered baseline through the SAME monotone, per-surface-clamped dwell map
+    /// it applies to the prediction dwell (KeyboardWindow registers both on the one prediction
+    /// detector), so the adapted completion value is never below the adapted prediction value
+    /// either — no separate adaptive rule. A NEW property, so an existing settings file picks the
+    /// default up from the initializer.
+    /// </para>
+    /// </summary>
+    [ObservableProperty] private int _keyboardCompletionDwellMs = 700;
+    /// <summary>
     /// Radius in pixels within which gaze samples are considered a fixation (physical px — never
     /// DPI-converted). Valid range: 10–200. The default is 75 since ticket 3: the running-centroid rule
     /// passes G1 at both dispersion bars at 75 and misses D200 at 60, and the recording's settings.json
@@ -285,6 +303,15 @@ public partial class DwellSettings : ObservableObject, IValidatable
                 $"{nameof(KeyboardPredictionDwellMs)} must be between 300 and 1500");
     }
 
+    partial void OnKeyboardCompletionDwellMsChanging(int value)
+    {
+        if (value < 300 || value > 1500)
+            throw new ArgumentOutOfRangeException(
+                nameof(value),
+                value,
+                $"{nameof(KeyboardCompletionDwellMs)} must be between 300 and 1500");
+    }
+
     partial void OnFixationRadiusPixelsChanging(double value)
     {
         // Deliberately stays 10–200. Narrowing it to the new default's neighbourhood would make
@@ -373,6 +400,7 @@ public partial class DwellSettings : ObservableObject, IValidatable
             ValidationHelper.ValidateRange(ToolbarButtonDwellMs, 200, 2000, nameof(ToolbarButtonDwellMs)),
             ValidationHelper.ValidateRange(KeyboardKeyDwellMs, 300, 1500, nameof(KeyboardKeyDwellMs)),
             ValidationHelper.ValidateRange(KeyboardPredictionDwellMs, 300, 1500, nameof(KeyboardPredictionDwellMs)),
+            ValidationHelper.ValidateRange(KeyboardCompletionDwellMs, 300, 1500, nameof(KeyboardCompletionDwellMs)),
             ValidationHelper.ValidateRange(FixationRadiusPixels, 10.0, 200.0, nameof(FixationRadiusPixels)),
             VelocityThresholdPxPerSec > 0
                 ? null

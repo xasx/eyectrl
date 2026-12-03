@@ -3905,6 +3905,20 @@
     "fit": "row",
     "args": []
   },
+  "settings.dwell.completion.description": {
+    "text": "Dwell for a suggestion that completes a word already started. Next-word suggestions use the Prediction time.",
+    "who": "user",
+    "where": "settings",
+    "fit": "prose",
+    "args": []
+  },
+  "settings.dwell.completion.label": {
+    "text": "Word Completion (ms)",
+    "who": "user",
+    "where": "settings",
+    "fit": "row",
+    "args": []
+  },
   "settings.dwell.cooldown.description": {
     "text": "How long every new dwell must wait after an activation.",
     "who": "user",
@@ -4074,7 +4088,7 @@
     "args": []
   },
   "settings.dwell.prediction.description": {
-    "text": "Dwell for the word suggestions above the keyboard.",
+    "text": "Dwell for next-word suggestions above the keyboard. Suggestions that finish a word already started use the Word Completion time.",
     "who": "user",
     "where": "settings",
     "fit": "prose",

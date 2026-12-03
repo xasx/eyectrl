@@ -21,7 +21,7 @@ public class DwellSelectionKeyboardToolbarPageSourceTests
         Check.That(pages[1].Rows.OfType<SliderSpec>().Select(s => s.Id))
             .Contains(new[] { "d_rad", "d_cooldown", "d_pause_grace", "d_resume" });
         Check.That(pages[0].Rows.OfType<SliderSpec>().Select(s => s.Id))
-            .Contains(new[] { "d_act", "d_menu", "d_tool", "d_key", "d_pred" });
+            .Contains(new[] { "d_act", "d_menu", "d_tool", "d_key", "d_pred", "d_comp" });
     }
 
     [Fact]
@@ -102,6 +102,8 @@ public class DwellSelectionKeyboardToolbarPageSourceTests
             ["d_tool_summon_depth"] = (20, 200),
             ["d_key"] = (300, 1500),
             ["d_pred"] = (300, 1500),
+            // F24: the completion look, same keyboard family range.
+            ["d_comp"] = (300, 1500),
             ["d_cooldown"] = (100, 5000),
             ["av_drag_settle"] = (200, 2000),
             ["av_drag_release"] = (200, 2000),
@@ -140,6 +142,7 @@ public class DwellSelectionKeyboardToolbarPageSourceTests
 
         Check.That(sliders["d_key"].Min).IsEqualTo(AdaptationDwellRanges.KeyboardMinDwellMs);
         Check.That(sliders["d_pred"].Min).IsEqualTo(AdaptationDwellRanges.KeyboardMinDwellMs);
+        Check.That(sliders["d_comp"].Min).IsEqualTo(AdaptationDwellRanges.KeyboardMinDwellMs);
 
         // Derive the lower bound from the setters rather than trusting the hand-restated guards
         // dictionary in Dwell_SliderSpans_StayInsideTheValidatedRanges: the slider minimum must be a
@@ -148,5 +151,6 @@ public class DwellSelectionKeyboardToolbarPageSourceTests
         var dwell = new DwellSettings();
         Check.ThatCode(() => dwell.KeyboardKeyDwellMs = (int)sliders["d_key"].Min).DoesNotThrow();
         Check.ThatCode(() => dwell.KeyboardPredictionDwellMs = (int)sliders["d_pred"].Min).DoesNotThrow();
+        Check.ThatCode(() => dwell.KeyboardCompletionDwellMs = (int)sliders["d_comp"].Min).DoesNotThrow();
     }
 }

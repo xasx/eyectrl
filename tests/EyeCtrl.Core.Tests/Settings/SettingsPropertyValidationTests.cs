@@ -257,6 +257,33 @@ public class SettingsPropertyValidationTests
     }
 
     [Theory]
+    [InlineData(99)]
+    [InlineData(299)]
+    [InlineData(1501)]
+    public void KeyboardCompletionDwellMs_OutOfRange_ThrowsArgumentOutOfRange(int value)
+    {
+        // F24: the completion slider shares the keyboard family's 300–1500 guard, so an
+        // out-of-range value can never enter the detector through this setter.
+        var settings = new DwellSettings();
+
+        Check.ThatCode(() =>
+        {
+            settings.KeyboardCompletionDwellMs = value;
+        }).Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Theory]
+    [InlineData(300)]
+    [InlineData(700)]
+    [InlineData(1500)]
+    public void KeyboardCompletionDwellMs_ValidValue_AllowsChange(int value)
+    {
+        var settings = new DwellSettings();
+        settings.KeyboardCompletionDwellMs = value;
+        Check.That(settings.KeyboardCompletionDwellMs).IsEqualTo(value);
+    }
+
+    [Theory]
     [InlineData(9.9)]
     [InlineData(200.1)]
     public void FixationRadiusPixels_OutOfRange_ThrowsArgumentOutOfRange(double value)

@@ -189,7 +189,13 @@
         {
           "Id": "d_pred",
           "Label": "Prediction (ms)",
-          "Description": "Dwell for the word suggestions above the keyboard.",
+          "Description": "Dwell for next-word suggestions above the keyboard. Suggestions that finish a word already started use the Word Completion time.",
+          "Modal": null
+        },
+        {
+          "Id": "d_comp",
+          "Label": "Word Completion (ms)",
+          "Description": "Dwell for a suggestion that completes a word already started. Next-word suggestions use the Prediction time.",
           "Modal": null
         },
         {

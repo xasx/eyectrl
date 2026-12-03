@@ -331,8 +331,20 @@ public sealed class KeyboardE1Recorder
         keyClass is KeyE1.Letter or KeyE1.Digit or KeyE1.Symbol or KeyE1.Emoji;
 
     /// <summary>One bar pick. Lengths and ids only; the picked word is never passed in.</summary>
+    /// <param name="slot">The picked slot index.</param>
+    /// <param name="source">The prediction source id (E1's closed pick vocabulary).</param>
+    /// <param name="prefixLength">How many letters of the current word were typed — E1's prefixlen.</param>
+    /// <param name="insertedLength">The picked word's length.</param>
+    /// <param name="renderToDwellMs">Render-to-dwell time for the slot, or -1.</param>
+    /// <param name="slotsVisited">How many OTHER slots the gaze dwelt on first.</param>
+    /// <param name="effectiveDwellMs">
+    /// F24: the picked slot's effective dwell at pick time (the detector target's routed value),
+    /// or -1 when there is no live target (a direct test call). A number only — it says whether
+    /// the pick was a completion (longer) or a next-word pick, which the next sitting's read-out
+    /// needs; the word and the key are never carried.
+    /// </param>
     public void RecordPick(int slot, string source, int prefixLength, int insertedLength,
-        int renderToDwellMs, int slotsVisited)
+        int renderToDwellMs, int slotsVisited, int effectiveDwellMs = -1)
     {
         if (Muted()) return;
         var now = _clockMs();
@@ -343,8 +355,9 @@ public sealed class KeyboardE1Recorder
         if (!Enabled) return;
         Emit(
             "KB-E1 pick slot={Slot} src={Source} prefixlen={PrefixLen} inslen={InsLen} sincekey={SinceKeyMs} " +
-            "sincepick={SincePickMs} renderms={RenderMs} visited={Visited}",
-            slot, source, prefixLength, insertedLength, sinceKey, sincePick, renderToDwellMs, slotsVisited);
+            "sincepick={SincePickMs} renderms={RenderMs} visited={Visited} dwellms={DwellMs}",
+            slot, source, prefixLength, insertedLength, sinceKey, sincePick, renderToDwellMs, slotsVisited,
+            effectiveDwellMs);
     }
 
     /// <summary>After a Space: was the bar empty?</summary>

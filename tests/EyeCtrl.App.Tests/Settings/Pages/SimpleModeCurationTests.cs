@@ -179,8 +179,10 @@ public class SimpleModeCurationTests
         // default and must be able to turn it off; it builds after d_cue_sound.
         // d_act_show is round button B3's show delay: Simple because the owner tunes when the activator
         // appears beside its dwell; it builds right after d_act.
+        // d_comp is F24's completion look: Simple because it is the owner's new word-timing choice
+        // and sits beside the prediction time it bounds; it builds right after d_pred.
         "Dwell" => ["Slider:d_act", "Slider:d_act_show", "Slider:d_menu", "Slider:d_tool", "Slider:d_key",
-            "Slider:d_pred", "Slider:d_rad", "Slider:d_pause_grace", "Toggle:d_cue_sound",
+            "Slider:d_pred", "Slider:d_comp", "Slider:d_rad", "Slider:d_pause_grace", "Toggle:d_cue_sound",
             "Toggle:d_status_chime", "Button:d_reset"],
         "Keyboard" => ["Combo:k_layout", "Slider:k_size", "Toggle:k_pred", "Combo:k_lang",
             "Toggle:k_sound", "Button:k_reset"],

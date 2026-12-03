@@ -101,6 +101,16 @@ internal sealed class DwellPageSource : ISettingsPageSource
                     Core.Adaptation.AdaptationDwellRanges.KeyboardMinDwellMs, 1500, 25, 0,
                     () => d.KeyboardPredictionDwellMs, v => { d.KeyboardPredictionDwellMs = (int)v; _ctx.ApplyAndSave(); })
                     { Description = StringTable.Current.T("settings.dwell.prediction.description"), Simple = true },
+                // F24 (owner choice G, 03.12): a suggestion that completes a typed word gets its
+                // own, longer look; next-word suggestions (nothing typed) keep d_pred, so the F7
+                // chain fast lane is untouched. The dwell actually used is max with d_pred
+                // (DwellSettings.KeyboardCompletionDwellMs), and the same adaptive map applies
+                // to both baselines, so the completion look can never undercut the prediction one.
+                new SliderSpec("d_comp",
+                    StringTable.Current.T("settings.dwell.completion.label"),
+                    Core.Adaptation.AdaptationDwellRanges.KeyboardMinDwellMs, 1500, 25, 0,
+                    () => d.KeyboardCompletionDwellMs, v => { d.KeyboardCompletionDwellMs = (int)v; _ctx.ApplyAndSave(); })
+                    { Description = StringTable.Current.T("settings.dwell.completion.description"), Simple = true },
             ]),
             new PageSpec([
                 GroupHeading("settings.dwell.group.detection.label"),
@@ -206,6 +216,7 @@ internal sealed class DwellPageSource : ISettingsPageSource
                         d.ToolbarSummonDepthPx = def.ToolbarSummonDepthPx;
                         d.KeyboardKeyDwellMs = def.KeyboardKeyDwellMs;
                         d.KeyboardPredictionDwellMs = def.KeyboardPredictionDwellMs;
+                        d.KeyboardCompletionDwellMs = def.KeyboardCompletionDwellMs;
                         d.DwellCooldownMs = def.DwellCooldownMs;
                         d.DwellPauseGraceMs = def.DwellPauseGraceMs;
                         d.ResumeDwellMs = def.ResumeDwellMs;

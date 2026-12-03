@@ -192,6 +192,23 @@ public class KeyboardPredictionCompletionDwellTests
         return probe;
     }
 
+    /// <summary>
+    /// The rule's boundary: exactly one typed letter. The first completion state a word can be
+    /// in, and the one an off-by-one on <c>prefixlen ≥ 1</c> would silently demote to 500 ms.
+    /// </summary>
+    private static Probe ShowOneLetterCompletionBar()
+    {
+        var probe = Open(new Dictionary<string, int>
+        {
+            ["hello"] = 100, ["helmet"] = 80, ["help"] = 60, ["world"] = 50, ["there"] = 40,
+        });
+        SeedWords(probe);
+        probe.Vm.CurrentInput = "h";
+        probe.Window.UpdatePredictions();
+        probe.Content.UpdateLayout();
+        return probe;
+    }
+
     /// <summary>A render with nothing typed: the bar shows next words after the seeded "hello".</summary>
     private static Probe ShowNextWordBar()
     {
@@ -263,6 +280,35 @@ public class KeyboardPredictionCompletionDwellTests
                 .That(pickLine).Contains("prefixlen=3 ");
             Check.WithCustomMessage("the pick line does not name the effective completion dwell: " + pickLine)
                 .That(pickLine).EndsWith($" dwellms={CompletionDwellMs}");
+        }
+        finally { probe.Dispose(); }
+    }
+
+    [StaFact]
+    public void AOneLetterPrefix_IsAlreadyACompletion_Uses700Ms_AndDoesNotFireAt500()
+    {
+        // F24 fixup-01 (review 01, F1): the rule's boundary. Every other fixture types "hel";
+        // an off-by-one (`typedLetters == 0` read as `<= 1`) would give the first and most
+        // common completion state the old 500 ms with nothing turning red.
+        var probe = ShowOneLetterCompletionBar();
+        try
+        {
+            var picks = CollectPicks(probe);
+            PlaceTargets(probe);
+            var slot = SlotCenter(probe, "pred_0");
+            Check.WithCustomMessage("arrange: the bar must be a one-letter completion bar (\"h\" typed)")
+                .That(probe.Vm.CurrentInput).IsEqualTo("h");
+            Check.WithCustomMessage("a one-letter completion must already register the completion dwell")
+                .That(TargetDwellUs(probe, "pred_0")).IsEqualTo(CompletionDwellMs * 1000L);
+
+            // 525 ms on the slot: past the prediction dwell, short of the completion dwell.
+            Feed(probe, slot, 100_000, 625_000);
+            Check.WithCustomMessage("a one-letter completion fired before its 700 ms look")
+                .That(picks).IsEmpty();
+
+            // The same cadence as the "hel" test: the fire lands at 800 ms.
+            Feed(probe, slot, 650_000, 900_000);
+            Check.WithCustomMessage("the one-letter completion did not fire").That(picks).HasSize(1);
         }
         finally { probe.Dispose(); }
     }

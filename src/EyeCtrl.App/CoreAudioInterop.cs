@@ -624,15 +624,23 @@ internal static class CoreAudioInterop
         private const long HundredNanosecondsPerMs = 10_000;
 
         private readonly IMMDeviceEnumerator? _enumerator;
+        private readonly Action<IntPtr> _freeMixFormat;
         private IAudioClient? _client;
         private IAudioRenderClient? _render;
         private int _bufferFrames;
         private int _blockAlign;
         private byte[] _zero = Array.Empty<byte>();
 
-        /// <summary>The test seam supplies a fake enumerator; production acquires the process-wide
-        /// shared one lazily on the worker (the same MMDeviceEnumerator discipline as F5/F10).</summary>
-        internal WasapiSilentStream(IMMDeviceEnumerator? enumerator = null) => _enumerator = enumerator;
+        /// <summary>The test seam supplies a fake enumerator and/or a fake free for the
+        /// GetMixFormat buffer (review-01 F4/O2 counts frees without touching a device);
+        /// production acquires the process-wide shared enumerator lazily on the worker (the same
+        /// MMDeviceEnumerator discipline as F5/F10) and frees with CoTaskMemFree.</summary>
+        internal WasapiSilentStream(IMMDeviceEnumerator? enumerator = null,
+            Action<IntPtr>? freeMixFormat = null)
+        {
+            _enumerator = enumerator;
+            _freeMixFormat = freeMixFormat ?? CoTaskMemFree;
+        }
 
         /// <summary>Opens and starts the stream. Any failure is a false return, never a throw: the
         /// winmm click path must be untouched when the keep-alive cannot start.</summary>
@@ -665,7 +673,7 @@ internal static class CoreAudioInterop
                 }
                 finally
                 {
-                    CoTaskMemFree(format);
+                    _freeMixFormat(format);
                 }
                 if (client.GetBufferSize(out _bufferFrames) != SOk || _bufferFrames <= 0)
                     return false;
@@ -714,6 +722,9 @@ internal static class CoreAudioInterop
             var bytes = frames * _blockAlign;
             if (bytes > _zero.Length) _zero = new byte[bytes];
             Marshal.Copy(_zero, 0, data, bytes);
+            // Deliberately flags 0, NOT AUDCLNT_BUFFERFLAGS_SILENT: a silent-flagged packet can
+            // let some drivers treat the stream as idle, which would defeat the keep-alive — the
+            // zeros are the payload.
             return render.ReleaseBuffer(frames, 0) == SOk;
         }
 

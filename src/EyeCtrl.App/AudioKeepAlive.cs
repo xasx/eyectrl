@@ -25,9 +25,10 @@ internal interface ISilentStream
 /// <para>
 /// Lifetime: <see cref="Start"/> on a real keyboard show opens (or reuses) one silent stream;
 /// <see cref="StopAfterTail"/> after a real hide closes it once the 10 s tail has passed; a
-/// re-show inside the tail cancels the pending close. A default-render-device change tears the
-/// stream down and makes ONE reopen attempt if the keyboard is still shown; any failure logs once
-/// and marks the show failed, never retries in a loop, and never throws into the click path.
+/// re-show inside the tail cancels the pending close. A pump failure gets ONE reopen per show
+/// (review-01 F1) and a default-render-device change gets its own ONE reopen; once a budget is
+/// spent the show is marked failed, the existing fail-once line is written, and nothing opens
+/// again until the next real show. Nothing here ever throws into the click path.
 /// </para>
 /// <para>
 /// Threading: every public method takes <c>_state</c> only for field reads/writes — no COM, no
@@ -53,7 +54,7 @@ internal sealed class SilentKeepAliveCore
     private ISilentStream? _stream;
 
     private bool _showActive, _stopScheduled, _deviceChanged, _shutDown, _openPending;
-    private bool _failureLogged, _streamOpen;
+    private bool _failureLogged, _streamOpen, _recoveryUsed;
     private long _stopAt, _openRequestedAt;
     private AudioSessionDiagnostics.KeepAliveStatus _status = AudioSessionDiagnostics.KeepAliveStatus.Off;
     private int _openMs;
@@ -79,6 +80,7 @@ internal sealed class SilentKeepAliveCore
             _showActive = true;
             _stopScheduled = false;
             _stopAt = 0;
+            _recoveryUsed = false; // every real show gets its own one-reopen pump budget (F1)
             _status = _streamOpen ? AudioSessionDiagnostics.KeepAliveStatus.On : AudioSessionDiagnostics.KeepAliveStatus.Off;
             _openMs = 0;
             if (!_streamOpen)
@@ -141,6 +143,22 @@ internal sealed class SilentKeepAliveCore
         }
     }
 
+    /// <summary>Test seam (F22 review-01 F4/O1): true only while the calling thread holds this
+    /// core's state lock — a fake stream uses it to prove no Open/Pump/Close runs under it.</summary>
+    internal bool StateLockHeldForTesting => Monitor.IsEntered(_state);
+
+    /// <summary>The worker's next wait in ms: once there is no stream to pump and no open is
+    /// pending, no timer is needed — every state change signals the wake event — so an idle
+    /// keep-alive costs zero wakes (review-01 F5). <see cref="Timeout.Infinite"/> is the
+    /// no-timeout wait.</summary>
+    public int WaitTimeoutMs()
+    {
+        lock (_state)
+        {
+            return _stream is null && !_openPending ? Timeout.Infinite : TickIntervalMs;
+        }
+    }
+
     /// <summary>One worker turn: reads the requested transition under the state lock, then does
     /// any COM outside it. Never blocks, never throws.</summary>
     public void Tick()
@@ -167,6 +185,12 @@ internal sealed class SilentKeepAliveCore
 
         if (deviceChanged)
         {
+            lock (_state)
+            {
+                // A new default device is a new stream, so it gets its own single recovery
+                // budget (review-01 F1); the signal-only callers just set the flag.
+                _recoveryUsed = false;
+            }
             CloseStream();
             if (showActive) TryOpen(isReopen: true);
             else SetOff();
@@ -188,12 +212,43 @@ internal sealed class SilentKeepAliveCore
 
         if (!_stream.Pump())
         {
-            // AUDCLNT_E_DEVICE_INVALIDATED and friends: close, and make exactly one recovery
-            // attempt while the show is active. A failure here sets Failed and stops retrying.
+            // AUDCLNT_E_DEVICE_INVALIDATED and friends, or a stream that opens but never pumps:
+            // close it, then spend the show's one recovery attempt. The next failure marks the
+            // show Failed and opens nothing until the next real show (review-01 F1: no 10 Hz
+            // open/close loop, and the hide line must not still claim "on").
             CloseStream();
-            if (showActive) TryOpen(isReopen: true);
+            if (showActive) RecoverOrFail();
             else SetOff();
         }
+    }
+
+    /// <summary>Review-01 F1's pump budget: the first failure of a show reopens once; the second
+    /// closes the show out as Failed, writes the existing fail-once line and leaves no open
+    /// pending, so only a new <see cref="Start"/> can try again.</summary>
+    private void RecoverOrFail()
+    {
+        bool recover;
+        lock (_state)
+        {
+            recover = !_recoveryUsed;
+            _recoveryUsed = true;
+        }
+        if (recover)
+        {
+            TryOpen(isReopen: true);
+            return;
+        }
+
+        bool logFailure;
+        lock (_state)
+        {
+            _streamOpen = false;
+            _status = AudioSessionDiagnostics.KeepAliveStatus.Failed;
+            _openPending = false;
+            logFailure = !_failureLogged;
+            _failureLogged = true;
+        }
+        if (logFailure) _lineSink?.Invoke(OpenFailureLine);
     }
 
     private void TryOpen(bool isReopen)
@@ -323,6 +378,10 @@ internal sealed class WasapiSilentKeepAlive : AudioSessionDiagnostics.IAudioKeep
 
     public AudioSessionDiagnostics.KeepAliveSnapshot TakeState() => _core.TakeState();
 
+    /// <summary>Test seam (F22 review-01 F2): the worker thread, so a shutdown-race test can
+    /// Join it and prove it exited.</summary>
+    internal Thread? WorkerThread => _thread;
+
     private void EnsureThread()
     {
         if (_thread is not null) return;
@@ -344,18 +403,30 @@ internal sealed class WasapiSilentKeepAlive : AudioSessionDiagnostics.IAudioKeep
     {
         while (true)
         {
-            try
+            TickGuarded();
+            if (_core.IsShutdown)
             {
-                _core.Tick();
+                // Review-01 F2: a shutdown can land while Tick is inside an in-flight open. The
+                // stream would then be started with no pump and this worker about to exit; one
+                // more tick in the shut-down state closes it (idempotent) before the exit.
+                TickGuarded();
+                return;
             }
-            catch
-            {
-                // Tick is already guarded internally; this is the last-resort net so a worker
-                // thread can never surface an exception into the process.
-            }
-            if (_core.IsShutdown) return;
-            _wake.Wait(SilentKeepAliveCore.TickIntervalMs);
+            _wake.Wait(_core.WaitTimeoutMs());
             _wake.Reset();
+        }
+    }
+
+    private void TickGuarded()
+    {
+        try
+        {
+            _core.Tick();
+        }
+        catch
+        {
+            // Tick is already guarded internally; this is the last-resort net so a worker
+            // thread can never surface an exception into the process.
         }
     }
 }

@@ -158,7 +158,12 @@ public class KeyboardSoundService
         AudioSessionDiagnostics.OnShowStarted();
         // F22: start or reuse the silent keep-alive stream; signal-only, the open is off the
         // dispatcher. A failure there is counted on the hide line and leaves the click untouched.
-        AudioSessionDiagnostics.OnKeepAliveShown();
+        // Review-01 F3: only a show that can actually click justifies keeping the endpoint awake —
+        // a disabled click setting or an invalid wav (null player, every click skipped) would hold
+        // a render stream for zero benefit. A settings apply recreates this service, so the next
+        // show re-evaluates; no live toggle is needed.
+        if (_settings.ClickSoundEnabled && _player is not null)
+            AudioSessionDiagnostics.OnKeepAliveShown();
         AudioSessionDiagnostics.OnKeyboardTransition();
     }
 

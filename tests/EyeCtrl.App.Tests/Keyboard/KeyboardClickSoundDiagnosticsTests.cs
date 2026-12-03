@@ -313,6 +313,42 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
     }
 
     [Fact]
+    public void TheKeepAlive_StartsOnlyWhenTheClickCanPlay()
+    {
+        // Review-01 F3: a show that cannot click (the setting is off, or the wav is invalid and
+        // every click is skipped) must not hold a render stream open for zero benefit. A settings
+        // apply recreates the service, so the next show re-evaluates — no live toggle needed.
+        var keepAlive = new FakeKeepAlive();
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+
+        var lines = new List<string>();
+        var settings = new KeyboardSettings { ClickSoundEnabled = false };
+        var disabled = new KeyboardSoundService(settings, "irrelevant.wav", _ => new FakePlayer(true))
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+        disabled.OnKeyboardShown();
+        disabled.OnKeyboardHidden();
+
+        Check.WithCustomMessage("a disabled click setting still started the silent keep-alive")
+            .That(keepAlive.StartCalls).IsEqualTo(0);
+        Check.That(lines[^1]).Contains("keepalive=off");
+
+        lines.Clear();
+        var noPlayer = new KeyboardSoundService(
+            new KeyboardSettings(), "irrelevant.wav", _ => null)
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+        noPlayer.OnKeyboardShown();
+        noPlayer.OnKeyboardHidden();
+
+        Check.WithCustomMessage("an invalid click.wav (null player) still started the silent keep-alive")
+            .That(keepAlive.StartCalls).IsEqualTo(0);
+        Check.That(lines[^1]).Contains("keepalive=off");
+    }
+
+    [Fact]
     public void FailedKeepAlive_LeavesTheClicksPlaying_AndTheHideLineSaysFailed()
     {
         // F22's safety contract: a keep-alive failure must cost the owner nothing but a diagnostic

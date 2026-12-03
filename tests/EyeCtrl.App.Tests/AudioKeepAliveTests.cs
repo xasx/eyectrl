@@ -200,6 +200,37 @@ public class AudioKeepAliveTests
     }
 
     [Fact]
+    public void RepeatedPumpFailures_AreBoundedToTwoOpensPerShow_ThenFailOnce()
+    {
+        // Review-01 F1: a stream that opens fine but whose pump keeps failing used to be closed
+        // and reopened every 100 ms, forever, with the hide line still claiming "on". One reopen
+        // per show is the whole budget; after that the show is Failed and nothing opens until
+        // the next real show.
+        var clock = new FakeClock();
+        var lines = new List<string>();
+        var opens = 0;
+        var core = Core(() =>
+        {
+            opens++;
+            return new FakeSilentStream(clock) { PumpResult = false };
+        }, clock, lines);
+
+        core.Start();
+        for (var i = 0; i < 25; i++) core.Tick();
+
+        Check.WithCustomMessage("a failing pump reopened the stream in a loop (10 Hz on the real endpoint)")
+            .That(opens).IsEqualTo(2);
+        Check.That(core.TakeState().Status).IsEqualTo(AudioSessionDiagnostics.KeepAliveStatus.Failed);
+        Check.WithCustomMessage("the pump-budget failure did not write exactly one fail-once line")
+            .That(lines).ContainsExactly(SilentKeepAliveCore.OpenFailureLine);
+
+        core.Start(); // a NEW show gets one fresh attempt
+        core.Tick();
+        Check.WithCustomMessage("a new show did not get a fresh open after the previous show failed")
+            .That(opens).IsEqualTo(3);
+    }
+
+    [Fact]
     public void Shutdown_ClosesTheStream_AndASecondShutdownIsANoOp()
     {
         var clock = new FakeClock();
@@ -216,6 +247,42 @@ public class AudioKeepAliveTests
         core.Shutdown();
         core.Tick();
         Check.That(stream.CloseCalls).IsEqualTo(1);
+    }
+
+    [Fact]
+    public void TheIdleKeepAlive_WaitsWithoutATimer()
+    {
+        // Review-01 F5 (nit): after the tail closes the stream there is nothing to pump, so the
+        // worker must block on its signal with no timeout instead of waking 10×/s for the rest
+        // of the App's life.
+        var clock = new FakeClock();
+        var stream = new FakeSilentStream(clock);
+        var core = Core(() => stream, clock);
+
+        Check.That(core.WaitTimeoutMs()).IsEqualTo(Timeout.Infinite); // never started
+
+        core.Start();
+        Check.That(core.WaitTimeoutMs()).IsEqualTo(SilentKeepAliveCore.TickIntervalMs); // open pending
+
+        core.Tick();
+        Check.That(core.WaitTimeoutMs()).IsEqualTo(SilentKeepAliveCore.TickIntervalMs); // pumping
+
+        core.StopAfterTail();
+        clock.Advance(AudioSessionDiagnostics.KeepAliveTailMs);
+        core.Tick(); // tail elapsed: close
+        Check.WithCustomMessage("the idle keep-alive still arms a 100 ms wake after the tail closed the stream")
+            .That(core.WaitTimeoutMs()).IsEqualTo(Timeout.Infinite);
+    }
+
+    [Fact]
+    public void TheWorkerLoop_UsesTheIdleWaitTimeout()
+    {
+        // The timeout decision above only matters if Run uses it. The loop is a real thread, so a
+        // timing test would be flaky; this pin holds the wiring instead.
+        var source = System.IO.File.ReadAllText(System.IO.Path.Combine(
+            SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App", "AudioKeepAlive.cs"));
+        Check.WithCustomMessage("the keep-alive worker no longer waits on the idle-aware timeout")
+            .That(source).Contains("_wake.Wait(_core.WaitTimeoutMs());");
     }
 
     [Fact]
@@ -259,6 +326,102 @@ public class AudioKeepAliveTests
         }
         public bool Pump() => inner.Pump();
         public void Close() => inner.Close();
+    }
+
+    [Fact]
+    public void ShutdownDuringAnInFlightOpen_ClosesTheStreamBeforeTheWorkerExits()
+    {
+        // Review-01 F2: a shutdown that lands while Open() is running used to leave the stream
+        // started with no pump, because the worker returned before its closing tick. The open
+        // blocks ON THE PRODUCTION WORKER THREAD (never the test thread), the test thread calls
+        // Shutdown mid-open, then releases it and joins the worker.
+        var clock = new FakeClock();
+        using var openStarted = new ManualResetEventSlim(false);
+        using var releaseOpen = new ManualResetEventSlim(false);
+        var stream = new BlockingOpenStream(openStarted, releaseOpen);
+        var core = Core(() => stream, clock);
+        var keepAlive = new WasapiSilentKeepAlive(core);
+        try
+        {
+            keepAlive.Start();
+            Check.WithCustomMessage("the keep-alive worker never started the in-flight open")
+                .That(openStarted.Wait(3_000)).IsTrue();
+
+            keepAlive.Shutdown();
+            releaseOpen.Set();
+
+            var worker = keepAlive.WorkerThread;
+            Check.That(worker).IsNotNull();
+            Check.WithCustomMessage("the keep-alive worker did not exit after a shutdown that raced its open")
+                .That(worker!.Join(TimeSpan.FromSeconds(5))).IsTrue();
+            Check.WithCustomMessage("a shutdown during an in-flight open left the stream started (closes != opens)")
+                .That(stream.CloseCalls).IsEqualTo(stream.OpenCalls);
+            Check.That(stream.OpenCalls).IsEqualTo(1);
+        }
+        finally
+        {
+            releaseOpen.Set();
+            keepAlive.Shutdown();
+            keepAlive.WorkerThread?.Join(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private sealed class BlockingOpenStream(
+        ManualResetEventSlim openStarted, ManualResetEventSlim releaseOpen) : ISilentStream
+    {
+        public int OpenCalls, CloseCalls;
+        public bool Open()
+        {
+            OpenCalls++;
+            openStarted.Set();
+            releaseOpen.Wait(TimeSpan.FromSeconds(10));
+            return true;
+        }
+        public bool Pump() => true;
+        public void Close() => CloseCalls++;
+    }
+
+    [Fact]
+    public void NoStreamCallRunsWhileTheStateLockIsHeld()
+    {
+        // Review-01 F4 (O1): Tick reads the state under the lock, then does its COM outside it,
+        // so the UI thread can never wait behind a stream call. The fake flags any Open/Pump/
+        // Close that runs while the core's own state lock is held; a pump moved inside
+        // lock (_state) turns this red.
+        var clock = new FakeClock();
+        var checking = new LockWatchingStream();
+        var core = new SilentKeepAliveCore(() => checking, clock.Read);
+        checking.IsStateLockHeld = () => core.StateLockHeldForTesting;
+
+        core.Start();
+        core.Tick(); // Open
+        core.Tick(); // Pump
+        core.OnDefaultDeviceChanged();
+        core.Tick(); // Close + Open
+        core.StopAfterTail();
+        clock.Advance(AudioSessionDiagnostics.KeepAliveTailMs);
+        core.Tick(); // Close after the tail
+        core.Shutdown();
+        core.Tick(); // Shutdown close
+
+        Check.That(checking.Calls).IsStrictlyGreaterThan(0); // the probe really ran
+        Check.WithCustomMessage(
+                "a stream call ran while the keep-alive state lock was held — the UI thread would block behind COM")
+            .That(checking.Violations).IsEqualTo(0);
+    }
+
+    private sealed class LockWatchingStream : ISilentStream
+    {
+        public Func<bool>? IsStateLockHeld;
+        public int Calls, Violations;
+        public bool Open() { Record(); return true; }
+        public bool Pump() { Record(); return true; }
+        public void Close() => Record();
+        private void Record()
+        {
+            Calls++;
+            if (IsStateLockHeld?.Invoke() == true) Violations++;
+        }
     }
 
     // ---- WasapiSilentStream with a fake endpoint/client graph ----
@@ -328,9 +491,9 @@ public class AudioKeepAliveTests
     {
         public int BufferFrames = 9600;
         public int Padding;
-        public int InitializeResult, ShareMode, StreamFlags, StartCalls, StopCalls, ResetCalls;
+        public int InitializeResult, ShareMode, StreamFlags, StartCalls, StopCalls, ResetCalls, ServiceResult;
         public long BufferDuration, Periodicity;
-        public IntPtr FormatPointer, SessionGuid;
+        public IntPtr FormatPointer, SessionGuid, LastFormat;
 
         public int Initialize(int shareMode, int streamFlags, long bufferDuration, long periodicity,
             IntPtr format, IntPtr audioSessionGuid)
@@ -371,6 +534,7 @@ public class AudioKeepAliveTests
         public int GetMixFormat(out IntPtr format)
         {
             format = Marshal.AllocCoTaskMem(Marshal.SizeOf<CoreAudioInterop.WaveFormatEx>());
+            LastFormat = format;
             Marshal.StructureToPtr(new CoreAudioInterop.WaveFormatEx
             {
                 FormatTag = 0xFFFE, // WAVE_FORMAT_EXTENSIBLE
@@ -399,7 +563,7 @@ public class AudioKeepAliveTests
         public int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object service)
         {
             service = render;
-            return 0;
+            return ServiceResult;
         }
     }
 
@@ -517,5 +681,55 @@ public class AudioKeepAliveTests
         Check.ThatCode(() => opened = stream.Open()).DoesNotThrow();
         Check.That(opened).IsFalse();
         Check.That(client.StartCalls).IsEqualTo(0);
+    }
+
+    [Fact]
+    public void TheMixFormatPointer_IsFreedOnEveryOpenPath()
+    {
+        // Review-01 F4 (O2): GetMixFormat returns CoTaskMemAlloc memory that must be freed on
+        // the success path and on both early failures; removing the free leaks on every open.
+        // The fake free really frees the fake pointer, so nothing is leaked by the test either.
+        var freed = new List<IntPtr>();
+        void FreeAndCount(IntPtr p)
+        {
+            freed.Add(p);
+            Marshal.FreeCoTaskMem(p);
+        }
+
+        var render = new FakeRenderClient();
+        var client = new FakeAudioClient(render);
+        var enumerator = new FakeEnumerator(new FakeDevice(client));
+
+        var success = new CoreAudioInterop.WasapiSilentStream(enumerator, FreeAndCount);
+        Check.That(success.Open()).IsTrue();
+        Check.WithCustomMessage("the mix-format pointer was not freed on the success path")
+            .That(freed).ContainsExactly(client.LastFormat);
+
+        freed.Clear();
+        client.InitializeResult = EFail;
+        var initializeFailure = new CoreAudioInterop.WasapiSilentStream(enumerator, FreeAndCount);
+        Check.That(initializeFailure.Open()).IsFalse();
+        Check.WithCustomMessage("the mix-format pointer was not freed when Initialize failed")
+            .That(freed).ContainsExactly(client.LastFormat);
+
+        freed.Clear();
+        client.InitializeResult = 0;
+        client.ServiceResult = EFail;
+        var serviceFailure = new CoreAudioInterop.WasapiSilentStream(enumerator, FreeAndCount);
+        Check.That(serviceFailure.Open()).IsFalse();
+        Check.WithCustomMessage("the mix-format pointer was not freed when GetService failed")
+            .That(freed).ContainsExactly(client.LastFormat);
+    }
+
+    [Fact]
+    public void TheSilenceBuffer_IsNeverFlaggedSilent()
+    {
+        // Ticket item 6: AUDCLNT_BUFFERFLAGS_SILENT may let some drivers treat the stream as
+        // idle, which would defeat the keep-alive. The zeros are the payload; the flag stays 0.
+        var code = SourceScanner.StripComments(System.IO.File.ReadAllText(System.IO.Path.Combine(
+            SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App", "CoreAudioInterop.cs")));
+        Check.WithCustomMessage("the silent buffer is flagged AUDCLNT_BUFFERFLAGS_SILENT, which can "
+                + "let a driver idle the stream and defeat the keep-alive")
+            .That(code).Contains("render.ReleaseBuffer(frames, 0)");
     }
 }

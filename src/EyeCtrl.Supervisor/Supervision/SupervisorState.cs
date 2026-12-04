@@ -23,5 +23,8 @@ public enum SupervisorCommand
     /// recovery relaunch still queued from the escalation must be dropped — otherwise the next
     /// clock tick would launch a SECOND instance behind the retry, and the two would race the
     /// app's single-instance mutex (the loser's exit books a strike against the survivor).</summary>
-    ClearPendingLaunch
+    ClearPendingLaunch,
+    /// <summary>D8: a launch was refused because the crashed instance still holds the single-instance
+    /// mutex; try again shortly. No strike was booked.</summary>
+    RetryRefusedLaunch
 }

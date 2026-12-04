@@ -17,6 +17,7 @@ public sealed class SupervisionStateMachine
     /// and cleared on a plain clean exit, so it can never leak into a later genuine quit.
     /// </summary>
     private bool _restartAfterExit;
+    private DateTime? _crashWaitSince;
 
     public SupervisorState State { get; private set; } = SupervisorState.IdleWatch; // spec entry state
     public IReadOnlyList<SupervisorCommand> Commands => _commands;
@@ -27,6 +28,10 @@ public sealed class SupervisionStateMachine
     public DateTime? SupervisingSince => _supervisingSince;
     /// <summary>When the current Launching stretch began (drives the startup-grace clock). Null when not Launching.</summary>
     public DateTime? LaunchingSince => _launchingSince;
+    /// <summary>D8: since when the current recovery has known that the instance it replaces crashed.
+    /// Null otherwise. Bounds the wait for that instance to end
+    /// (<see cref="SupervisionClock.PreviousInstanceWaitSeconds"/>).</summary>
+    public DateTime? CrashWaitSince => _crashWaitSince;
 
     /// <param name="maxRetries">Max restart attempts within the crash window (escalate on the next).</param>
     /// <param name="windowSeconds">The sliding crash-window length (seconds) over which strikes are counted.</param>
@@ -86,6 +91,7 @@ public sealed class SupervisionStateMachine
                 LastHeartbeatUtc = input.At;
                 State = SupervisorState.Supervising;
                 _supervisingSince = input.At;
+                _crashWaitSince = null;
                 break;
 
             case HeartbeatReceived when State is SupervisorState.Supervising or SupervisorState.CleanExitPending:
@@ -115,6 +121,29 @@ public sealed class SupervisionStateMachine
                     _restartAfterExit = ce.RestartRequested;
                     _commands.Add(SupervisorCommand.NotifyCleanExit);
                 }
+                break;
+
+            // D8: a refused instance beside one that is heartbeating is not a crash of anything.
+            case ProcessExited { Refused: true } when State == SupervisorState.Supervising:
+                break;
+
+            // D8: refused while the crashed instance is still ending (Windows Error Reporting holds it,
+            // and its mutex, while writing dumps). No strike; try again, until the wait is used up.
+            // Without a recorded crash a refusal falls through to the ordinary exit arm below.
+            case ProcessExited { Refused: true } when _crashWaitSince is { } since
+                && State is SupervisorState.Launching or SupervisorState.Recovering:
+                _launchingSince = null;
+                if (!_isSupervisionEnabled())
+                    StandDown();
+                else if ((input.At - since).TotalSeconds >= SupervisionClock.PreviousInstanceWaitSeconds)
+                    GiveUp();
+                else
+                    _commands.Add(SupervisorCommand.RetryRefusedLaunch);
+                break;
+
+            case PreviousInstanceCrashed when State is SupervisorState.Launching or SupervisorState.Recovering:
+                _crashWaitSince ??= input.At;
+                _launchingSince = null;   // nothing is starting yet: the startup grace must not run
                 break;
 
             case ProcessExited when State == SupervisorState.CleanExitPending:
@@ -181,6 +210,7 @@ public sealed class SupervisionStateMachine
                 State = SupervisorState.Launching;
                 _supervisingSince = null;
                 _launchingSince = input.At;
+                _crashWaitSince = null;
                 _commands.Add(SupervisorCommand.ClearPendingLaunch);
                 _commands.Add(SupervisorCommand.StartListening);
                 break;
@@ -222,6 +252,7 @@ public sealed class SupervisionStateMachine
         _supervisingSince = null;
         _launchingSince = null;
         _restartAfterExit = false;
+        _crashWaitSince = null;
         _commands.Add(SupervisorCommand.StandDown);
     }
 
@@ -246,6 +277,7 @@ public sealed class SupervisionStateMachine
         }
 
         _restartAfterExit = false;
+        _crashWaitSince = null;   // a new crash: its own wait
         ConsecutiveFailures++;
         _crash.RecordStrike(at);
         if (escalateNow || _crash.ShouldEscalate(at, ConsecutiveFailures))
@@ -269,5 +301,15 @@ public sealed class SupervisionStateMachine
         }
         _supervisingSince = null;
         _launchingSince = null;
+    }
+
+    /// <summary>D8: the crashed instance outlived the wait and the launch was still refused. Hand over
+    /// to the fallback AT so the user is not left without input. Books no strike.</summary>
+    private void GiveUp()
+    {
+        State = SupervisorState.FallenBack;
+        _supervisingSince = null;
+        _commands.Add(SupervisorCommand.LaunchFallbackAt);
+        _commands.Add(SupervisorCommand.StopListening);
     }
 }

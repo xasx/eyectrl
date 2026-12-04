@@ -31,6 +31,12 @@ internal interface ISupervisionClockHost
     /// so it can feed <see cref="LaunchExecuted"/>/<see cref="LaunchFailed"/> with the right
     /// escalation.</summary>
     LaunchAttemptResult TryLaunchPendingNow();
+    /// <summary>D8: the instance a relaunch would replace is still there
+    /// (<see cref="ProcessController.PreviousInstanceRunning"/>).</summary>
+    bool PreviousInstanceStillRunning { get; }
+    /// <summary>D8: Windows recorded a crash of that instance (<see cref="CrashEvidence"/>). Read only
+    /// when a relaunch is due and no crash wait is running yet.</summary>
+    bool PreviousInstanceCrashRecorded { get; }
     /// <summary>Runs the host's wire-time race guard for the just-launched process, AFTER the
     /// launch outcome was fed: a process that already exited must be seen as launched-then-exited,
     /// in that order (ticket 06 review F4). Only called when the launch succeeded.</summary>
@@ -58,6 +64,16 @@ internal static class SupervisionClock
     /// cleanExitRequestedAt > 5s -> DeadlineElapsed").
     /// </summary>
     public const int CleanExitDeadlineSeconds = 5;
+
+    /// <summary>
+    /// D8: how long a relaunch waits for a CRASHED instance to end. Windows Error Reporting keeps the
+    /// dead process, and its single-instance mutex, while it writes dumps (76 s on 01.12). A hang with
+    /// no recorded crash is not waited for: the user has no input meanwhile.
+    /// </summary>
+    public const int PreviousInstanceWaitSeconds = 120;
+
+    /// <summary>D8: pause before retrying a launch that was refused during that wait.</summary>
+    public static readonly TimeSpan RefusedLaunchRetryDelay = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// One clock tick. The checks run in this order, each against the machine's CURRENT state —
@@ -110,17 +126,18 @@ internal static class SupervisionClock
             }
             else if (RelaunchDue(now, pendingLaunch))
             {
-                host.ClearPendingLaunch();
                 // Ticket 06-B: a Recovering relaunch is gated on the FRESH enabled read — enabled
                 // was true when the strike was booked, but the user can switch supervision off
                 // during the backoff. Launching is never gated: the tray's "Launch EyeCtrl now"
                 // must not become a dead button while supervision is off.
                 if (host.Machine.State == SupervisorState.Recovering && !host.SupervisionEnabled)
                 {
+                    host.ClearPendingLaunch();
                     host.Handle(new SupervisionDisabled(now));
                 }
-                else
+                else if (!MustWaitForCrashedInstance(now, host))   // else: stays pending
                 {
+                    host.ClearPendingLaunch();
                     // Ticket 06-F2: the launch outcome is fed here, not by SupervisorApp glue, so
                     // deleting a feeder is a clock-level mutation covered by clock tests. F4: the
                     // wire-time race guard runs after the stamp, so an already-exited process is
@@ -146,6 +163,30 @@ internal static class SupervisionClock
         // checked after the deferred relaunch. It only fires in FallenBack (where nothing above is
         // active), and its retry path feeds FallenBackRetry, which leaves the state again.
         host.TickFallenBackAutoRetry(now);
+    }
+
+    /// <summary>
+    /// D8: true while a due relaunch must stay pending because the instance it replaces crashed and
+    /// has not ended yet. Records the crash on the machine first, so a launch that is refused anyway
+    /// (the instance not seen, or still there when the wait ends) is judged as such.
+    /// </summary>
+    private static bool MustWaitForCrashedInstance(DateTime now, ISupervisionClockHost host)
+    {
+        if (host.Machine.CrashWaitSince is null)
+        {
+            if (!host.PreviousInstanceCrashRecorded) return false;
+            Log.Information("The previous EyeCtrl instance crashed; relaunching once it has ended (waiting up to {Max}s).",
+                PreviousInstanceWaitSeconds);
+            host.Handle(new PreviousInstanceCrashed(now));
+        }
+
+        if (!host.PreviousInstanceStillRunning) return false;
+
+        var waited = (now - host.Machine.CrashWaitSince!.Value).TotalSeconds;
+        if (waited < PreviousInstanceWaitSeconds) return true;
+
+        Log.Warning("The crashed EyeCtrl instance is still there after {Waited:F0}s; launching anyway.", waited);
+        return false;
     }
 
     /// <summary>A pending launch still has a state that expects it: Launching (a requested launch —

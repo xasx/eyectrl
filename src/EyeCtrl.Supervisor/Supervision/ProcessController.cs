@@ -157,6 +157,14 @@ public sealed class ProcessController
 
     public bool IsAlive => _process is { HasExited: false };
 
+    /// <summary>
+    /// D8: whether the instance a relaunch would replace is still there — the bound process is not
+    /// yet gone, or the App's single-instance mutex still exists. The mutex half covers a process the
+    /// Supervisor never managed to bind (a failed <see cref="Adopt"/>).
+    /// </summary>
+    public bool PreviousInstanceRunning(Func<bool> appMutexExists) =>
+        _process is { IsStillRunning: true } || appMutexExists();
+
     public void ForceKill()
     {
         // Set BEFORE the HasExited check: recovery is an INTENT, not "did the kill actually execute."

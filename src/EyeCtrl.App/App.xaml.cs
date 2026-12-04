@@ -166,7 +166,9 @@ public partial class App : Application
             StrandingLedger.RecordRefusedSecondLaunch(
                 AppBootstrapper.DefaultAppDataDir, DateTime.Now,
                 isRestartHandoff ? "restart" : "duplicate");
-            Shutdown();
+            // D8: a distinct exit code, so the Supervisor can tell "refused" from "crashed".
+            Environment.ExitCode = AppExitCodes.SingleInstanceRefused;
+            Shutdown(AppExitCodes.SingleInstanceRefused);
             return;
         }
 

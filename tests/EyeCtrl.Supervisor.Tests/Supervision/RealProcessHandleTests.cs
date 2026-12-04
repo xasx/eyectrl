@@ -2,6 +2,7 @@ namespace EyeCtrl.Supervisor.Tests.Supervision;
 
 using System.Diagnostics;
 using System.IO;
+using EyeCtrl.Core.Services;
 using EyeCtrl.Supervisor.Supervision;
 
 /// <summary>
@@ -176,6 +177,39 @@ public class RealProcessHandleTests
         {
             KillLeftover(pid);
             try { handle.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>D8: the relaunch gate reads the signalled state, and a refused launch is read from
+    /// the exit code. A fake cannot show either against the OS.</summary>
+    [Fact]
+    public void IsStillRunningAndExitCode_FollowTheRealProcess()
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            Arguments = "/c ping -n 3 127.0.0.1 > nul & exit 73",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        var process = Process.Start(psi)!;
+        var pid = process.Id;
+        var handle = new RealProcessHandle(process);
+        try
+        {
+            Check.That(handle.IsStillRunning).IsTrue();
+            Check.That(handle.ExitCode).IsNull();
+
+            Check.That(WaitUntil(() => (bool?)handle.IsStillRunning, running => running == false,
+                TimeSpan.FromSeconds(15))).IsEqualTo(false);
+
+            Check.That(handle.ExitCode).IsEqualTo(AppExitCodes.SingleInstanceRefused);
+            Check.That(ProcessExited.IsRefusal(handle.ExitCode)).IsTrue();
+        }
+        finally
+        {
+            KillLeftover(pid);
+            handle.Dispose();
         }
     }
 }

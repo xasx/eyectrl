@@ -371,6 +371,49 @@ public class KeyboardPredictionCompletionDwellTests
         finally { probe.Dispose(); }
     }
 
+    [StaFact]
+    public void AChainOnTheJustPickedSlot_AfterALeave_Uses500Ms_NotTheCompletionDwell()
+    {
+        // Review 02, F2: the commonest F7 chain lands the next word in the slot JUST picked
+        // (usually slot 0). That slot re-registers while its re-arm latch is still live, so a
+        // latch-aware dwell could silently give it the completion time. Leaving the bar past the
+        // cooldown and the latch's 120 ms leave must leave it registered on the next-word dwell.
+        var probe = ShowCompletionBar();
+        try
+        {
+            var picks = CollectPicks(probe);
+            PlaceTargets(probe);
+            var pickedSlot = SlotCenter(probe, "pred_0");
+
+            Feed(probe, pickedSlot, 100_000, 900_000);   // the completion pick fires at 800 ms
+            Check.WithCustomMessage("arrange: the completion pick did not happen").That(picks).HasSize(1);
+            Check.WithCustomMessage("the pick did not leave a word boundary (prefix 0)")
+                .That(probe.Vm.CurrentInput).IsEmpty();
+
+            // Off the bar, past the pick cooldown AND the latch's 120 ms continuous leave, so
+            // pred_0 is no longer latched when the gaze returns. Its live target must be on the
+            // next-word dwell: under a latch-aware 700 it would stay at 700 after the leave.
+            Feed(probe, new PhysicalPoint(-99999, -99999), 925_000, 1_350_000);
+            Check.WithCustomMessage("the picked slot's next-word target is not on the prediction dwell")
+                .That(TargetDwellUs(probe, "pred_0")).IsEqualTo(PredictionDwellMs * 1000L);
+
+            // Back on the same slot: 500 ms after entry (1375 + 500 = 1875). A 700 ms
+            // re-registration could not fire before 2075 ms.
+            var sameSlot = SlotCenter(probe, "pred_0");
+            Feed(probe, sameSlot, 1_375_000, 1_900_000);
+            Check.WithCustomMessage("the same-slot chain did not fire on the 500 ms next-word dwell")
+                .That(picks).HasSize(2);
+
+            var picksE1 = probe.Log.All()
+                .Where(line => line.StartsWith("KB-E1 pick ", StringComparison.Ordinal)).ToList();
+            Check.WithCustomMessage("the same-slot chain pick line lost its typed prefix: " + picksE1[^1])
+                .That(picksE1[^1]).Contains("prefixlen=0 ");
+            Check.WithCustomMessage("the same-slot chain pick line does not name the prediction dwell: " + picksE1[^1])
+                .That(picksE1[^1]).EndsWith($" dwellms={PredictionDwellMs}");
+        }
+        finally { probe.Dispose(); }
+    }
+
     // ---- the state switch -------------------------------------------------------------------
 
     [StaFact]
@@ -521,8 +564,12 @@ public class KeyboardPredictionCompletionDwellTests
 
     /// <summary>
     /// Source pin, the KeyboardFitCapTests model: KeyboardCoordinator.LoadKeyboard is the only
-    /// production caller of LoadLayout, so a setting that never reaches that call is a slider that
-    /// does nothing. The value must be the completion setting, not the prediction one.
+    /// production caller of LoadLayout, so a dwell setting that never reaches its own slot is a
+    /// slider that does nothing. Both slots are checked as exact <c>name: settings.Dwell.…</c>
+    /// pairs: the two values are positional <c>int</c>s of the same shape, so swapping the SETTINGS
+    /// while keeping the names still compiles and is invisible to a value-only check (review 02,
+    /// F1). The prediction slot must take the prediction setting, the completion slot the
+    /// completion setting.
     /// </summary>
     [Fact]
     public void TheProductionLoadKeyboard_PassesTheCompletionDwell()
@@ -536,9 +583,13 @@ public class KeyboardPredictionCompletionDwellTests
 
         var body = source[start..end];
         Check.WithCustomMessage(
-                "LoadKeyboard must pass settings.Dwell.KeyboardCompletionDwellMs to LoadLayout: "
+                "LoadKeyboard must pass predictionDwellMs: settings.Dwell.KeyboardPredictionDwellMs: "
+                + "the prediction slot must take the prediction setting, not the completion one.")
+            .That(body).Contains("predictionDwellMs: settings.Dwell.KeyboardPredictionDwellMs");
+        Check.WithCustomMessage(
+                "LoadKeyboard must pass completionDwellMs: settings.Dwell.KeyboardCompletionDwellMs: "
                 + "otherwise the Word Completion slider never reaches the prediction bar.")
-            .That(body).Contains("settings.Dwell.KeyboardCompletionDwellMs");
+            .That(body).Contains("completionDwellMs: settings.Dwell.KeyboardCompletionDwellMs");
     }
 
     [StaFact]

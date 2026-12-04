@@ -1,4 +1,4 @@
-namespace EyeCtrl.Supervisor.Tests.Supervision;
+﻿namespace EyeCtrl.Supervisor.Tests.Supervision;
 
 using EyeCtrl.Core.Settings;
 using EyeCtrl.Supervisor.Supervision;
@@ -39,6 +39,31 @@ public class SupervisionLifecycleScenarioTests
 
         private bool _exitPending;
         private bool _fallbackLaunched;
+        private bool _refusalPending;
+
+        /// <summary>D8: until this instant a previous App instance (crashed, held alive by WER while
+        /// it writes its dumps) keeps the single-instance mutex, so every launch is refused: the new
+        /// process starts and exits again at once.</summary>
+        public DateTime? LockHeldUntil { get; set; }
+        private bool LockHeld => LockHeldUntil is { } until && Now < until;
+        /// <summary>False = the relaunch gate does not see the holder (the probe misses it).</summary>
+        public bool LockVisible { get; set; } = true;
+        /// <summary>Windows recorded a crash of the previous instance (Application Error 1000).</summary>
+        public bool CrashRecorded { get; set; }
+        /// <summary>The probe reports a holder although a launch would succeed.</summary>
+        public bool ProbeStuck { get; set; }
+        bool ISupervisionClockHost.PreviousInstanceStillRunning => ProbeStuck || (LockVisible && LockHeld);
+        /// <summary>When set, crash records are looked up by pid through the production
+        /// <see cref="CrashEvidence"/>, as <c>SupervisorApp</c> does, instead of the flag.</summary>
+        public CrashEvidence? Evidence { get; init; }
+        /// <summary>The pid of the bound process; null when none is bound (a failed Adopt).</summary>
+        public int? BoundPid { get; private set; }
+        public int? LastHeartbeatPid { get; private set; }
+        public int NextLaunchPid { get; set; } = 5000;
+        bool ISupervisionClockHost.PreviousInstanceCrashRecorded =>
+            Evidence?.ReplacedInstanceCrashed(BoundPid, LastHeartbeatPid) ?? CrashRecorded;
+        public int RefusedLaunches { get; private set; }
+        public int SuccessfulLaunches { get; private set; }
 
         public Harness()
         {
@@ -57,8 +82,9 @@ public class SupervisionLifecycleScenarioTests
 
         /// <summary>SupervisorApp.OnHeartbeatReceived: offer adoption (the MACHINE gates it on
         /// enabled, ticket 06-F2), bind only when accepted, then feed the heartbeat.</summary>
-        public void Heartbeat()
+        public void Heartbeat(int? fromPid = null)
         {
+            LastHeartbeatPid = fromPid ?? BoundPid ?? LastHeartbeatPid;
             if (Machine.State == SupervisorState.IdleWatch)
             {
                 Handle(new AdoptRequest(Now));
@@ -107,6 +133,9 @@ public class SupervisionLifecycleScenarioTests
                         var delay = RelaunchDelayPolicy.For(prev, Machine.State, Machine.NextBackoffDelay);
                         PendingLaunchAt = Now.AddMilliseconds(1) + delay;
                         break;
+                    case SupervisorCommand.RetryRefusedLaunch:
+                        PendingLaunchAt = Now.AddMilliseconds(1) + SupervisionClock.RefusedLaunchRetryDelay;
+                        break;
                     case SupervisorCommand.ForceKill:
                         Kills++;
                         KillInitiated = true;
@@ -138,6 +167,12 @@ public class SupervisionLifecycleScenarioTests
         /// next tick (Background). A kill-initiated exit is suppressed (F1).</summary>
         private void PumpExit()
         {
+            if (_refusalPending)
+            {
+                // The refused instance exits on its own a fraction of a second after its start.
+                _refusalPending = false;
+                Handle(new ProcessExited(Now, Refused: true));
+            }
             if (!_exitPending) return;
             _exitPending = false;
             if (KillInitiated) return;
@@ -158,6 +193,9 @@ public class SupervisionLifecycleScenarioTests
             KillInitiated = false;
             if (LaunchThrows) return LaunchAttemptResult.Failed;
             Bound = true;
+            BoundPid = NextLaunchPid++;
+            if (LockHeld) { RefusedLaunches++; _refusalPending = true; }
+            else SuccessfulLaunches++;
             return LaunchAttemptResult.Started;
         }
 
@@ -483,5 +521,315 @@ public class SupervisionLifecycleScenarioTests
             .That(h.Launches).IsEqualTo(launchesBefore);
         Check.That(h.PendingLaunchAt).IsNull();
         Check.That(h.State).IsEqualTo(SupervisorState.Launching); // no heartbeat yet; grace not due
+    }
+
+    /// <summary>D8, the 01.12 incident: the supervised app crashes and WER keeps the dead process (and
+    /// the single-instance mutex) alive for ~76 s while it writes dumps. No heartbeats arrive, so the
+    /// hang check recovers; every relaunch before the release is refused.</summary>
+    [Fact]
+    public void Scenario14_CrashedAppStillHoldsTheMutex_NoFallback_LaunchesOnceItIsGone()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        var launchesBefore = h.SuccessfulLaunches;
+
+        h.LockHeldUntil = h.Now.AddSeconds(76);
+        h.CrashRecorded = true;
+        h.Run(100);
+
+        Check.WithCustomMessage("a slow WER dump must not send the owner to the fallback AT")
+            .That(h.Fallbacks).IsEqualTo(0);
+        Check.That(h.State).IsNotEqualTo(SupervisorState.FallenBack);
+        Check.That(h.SuccessfulLaunches).IsEqualTo(launchesBefore + 1);
+        Check.That(h.RefusedLaunches).IsEqualTo(0);          // it waited instead of launching into the lock
+        Check.That(h.Strikes).IsEqualTo(1);                  // the crash itself, nothing else
+        h.Heartbeat();
+        Check.That(h.State).IsEqualTo(SupervisorState.Supervising);
+    }
+
+    /// <summary>D8, the second layer: the gate does not see the holder, so launches are refused. With
+    /// the crash on record they are not crashes: retried every 5 s, never the fallback AT.</summary>
+    [Fact]
+    public void Scenario15_RefusedLaunchesAfterARecordedCrash_AreNotCrashes()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        var launchesBefore = h.SuccessfulLaunches;
+
+        h.LockHeldUntil = h.Now.AddSeconds(45);
+        h.LockVisible = false;
+        h.CrashRecorded = true;
+        h.Run(60);
+
+        Check.That(h.RefusedLaunches).IsStrictlyGreaterThan(2);
+        // Spaced by the retry delay, not a tight loop: 45 s minus the 20 s detection, every 5-7 s.
+        Check.That(h.RefusedLaunches).IsStrictlyLessThan(7);
+        Check.That(h.Fallbacks).IsEqualTo(0);
+        Check.That(h.Strikes).IsEqualTo(1);
+        Check.That(h.SuccessfulLaunches).IsEqualTo(launchesBefore + 1);
+        h.Heartbeat();
+        Check.That(h.State).IsEqualTo(SupervisorState.Supervising);
+    }
+
+    /// <summary>D8 safety net: a crashed instance that never ends. After the 120 s wait one more
+    /// launch is tried; refused again, the fallback AT takes over.</summary>
+    [Fact]
+    public void Scenario18_CrashedInstanceThatNeverEnds_FallsBackAfterTheWait()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        var crashedAt = h.TickCount;
+
+        h.LockHeldUntil = DateTime.MaxValue;
+        h.CrashRecorded = true;
+        h.Run(400);
+
+        Check.That(h.State).IsEqualTo(SupervisorState.FallenBack);
+        Check.That(h.Fallbacks).IsEqualTo(1);
+        Check.That(h.Listening).IsFalse();
+        Check.That(h.RefusedLaunches).IsEqualTo(1);
+        Check.That(h.Strikes).IsEqualTo(1);
+        // 20 s to detect the hang, then the 120 s wait.
+        Check.That(h.FallenBackAtTick!.Value - crashedAt).IsStrictlyGreaterThan(135);
+        Check.That(h.FallenBackAtTick!.Value - crashedAt).IsStrictlyLessThan(150);
+    }
+
+    /// <summary>D8: the same safety net when the gate never saw the holder: retries stop at 120 s.</summary>
+    [Fact]
+    public void Scenario19_UnseenHolderThatNeverEnds_StopsRetryingAfterTheWait()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        var crashedAt = h.TickCount;
+
+        h.LockHeldUntil = DateTime.MaxValue;
+        h.LockVisible = false;
+        h.CrashRecorded = true;
+        h.Run(400);
+
+        Check.That(h.State).IsEqualTo(SupervisorState.FallenBack);
+        Check.That(h.Fallbacks).IsEqualTo(1);
+        Check.That(h.FallenBackAtTick!.Value - crashedAt).IsStrictlyGreaterThan(135);
+        Check.That(h.FallenBackAtTick!.Value - crashedAt).IsStrictlyLessThan(155);
+    }
+
+    /// <summary>D8: the mutex probe says "held" but a launch would succeed (something else keeps a
+    /// handle). The wait ends in a launch, not in the fallback AT.</summary>
+    [Fact]
+    public void Scenario20_TheWaitEndsInOneLaunch_WhichMaySucceed()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        var launchesBefore = h.SuccessfulLaunches;
+        h.ProbeStuck = true;
+        h.CrashRecorded = true;
+
+        h.Run(150);
+
+        Check.That(h.Fallbacks).IsEqualTo(0);
+        Check.That(h.SuccessfulLaunches).IsEqualTo(launchesBefore + 1);
+        h.Heartbeat();
+        Check.That(h.State).IsEqualTo(SupervisorState.Supervising);
+    }
+
+    /// <summary>D8: each crash gets its own full wait; the first one's is not carried over.</summary>
+    [Fact]
+    public void Scenario21_ASecondCrashGetsItsOwnWait()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        h.CrashRecorded = true;
+
+        for (var crash = 0; crash < 2; crash++)
+        {
+            h.LockHeldUntil = h.Now.AddSeconds(100);
+            h.Run(105);
+            h.Heartbeat();
+            Check.That(h.State).IsEqualTo(SupervisorState.Supervising);
+            h.Run(2);
+        }
+
+        Check.That(h.Fallbacks).IsEqualTo(0);
+        Check.That(h.RefusedLaunches).IsEqualTo(0);
+        Check.That(h.Strikes).IsEqualTo(2);
+    }
+
+    /// <summary>D8: the tray's "Launch EyeCtrl now" while a crashed instance is still there. Waiting
+    /// must not run the startup grace: nothing is starting yet.</summary>
+    [Fact]
+    public void Scenario22_TrayLaunchWaitingForACrashedInstance_IsNotStruckByTheStartupGrace()
+    {
+        var h = new Harness { CrashRecorded = true };
+        h.LockHeldUntil = h.Now.AddSeconds(90);              // longer than the 60 s grace
+
+        h.Handle(new LaunchRequest(h.Now));
+        h.Run(95);
+
+        Check.That(h.Strikes).IsEqualTo(0);
+        Check.That(h.Kills).IsEqualTo(0);
+        Check.That(h.SuccessfulLaunches).IsEqualTo(1);
+        Check.That(h.State).IsEqualTo(SupervisorState.Launching);
+    }
+
+    /// <summary>D8 review-01 F1: the crashed instance's record must not count for its successor. The
+    /// relaunched instance hangs before its first heartbeat (no crash of its own) and cannot be
+    /// killed: that is a hang, and the owner must not wait 120 s for it.</summary>
+    [Fact]
+    public void Scenario25_RelaunchedInstanceHangsBeforeItsFirstHeartbeat_IsNotWaitedFor()
+    {
+        const int crashedPid = 23764;
+        var records = new[] { new object?[] { "EyeCtrl.App.exe", 0, 0, 0, 0, 0, 0, 0, crashedPid } };
+        var h = new Harness { Evidence = new CrashEvidence(@"C:\EyeCtrl\EyeCtrl.App.exe", () => records) };
+        h.Heartbeat(fromPid: crashedPid);                    // manually started; Adopt failed
+        h.Run(2);
+
+        h.LockHeldUntil = h.Now.AddSeconds(40);              // WER holds the crashed instance
+        h.Run(45);
+        Check.That(h.SuccessfulLaunches).IsEqualTo(1);       // waited, then launched the successor
+        Check.That(h.RefusedLaunches).IsEqualTo(0);
+
+        var successorStarted = h.TickCount;
+        h.LockHeldUntil = DateTime.MaxValue;                 // it hangs holding the lock
+        h.Run(300);
+
+        Check.That(h.State).IsEqualTo(SupervisorState.FallenBack);
+        // The 60 s startup grace, then the ordinary backoff: no 120 s wait on top.
+        Check.WithCustomMessage($"fell back {h.FallenBackAtTick - successorStarted} ticks later")
+            .That(h.FallenBackAtTick!.Value - successorStarted).IsStrictlyLessThan(90);
+    }
+
+    /// <summary>D8: a refused instance beside one that is heartbeating is not a crash.</summary>
+    [Fact]
+    public void Scenario23_RefusedExitWhileSupervising_BooksNothing()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+
+        h.Handle(new ProcessExited(h.Now, Refused: true));
+
+        Check.That(h.State).IsEqualTo(SupervisorState.Supervising);
+        Check.That(h.Strikes).IsEqualTo(0);
+        Check.That(h.PendingLaunchAt).IsNull();
+    }
+
+    /// <summary>D8: a refusal during the wait while supervision was switched off stands down.</summary>
+    [Fact]
+    public void Scenario24_RefusedDuringTheWaitWithSupervisionOff_StandsDown()
+    {
+        var h = new Harness();
+        h.Handle(new LaunchRequest(h.Now));
+        h.Handle(new PreviousInstanceCrashed(h.Now));
+        h.Enabled = false;
+
+        h.Handle(new ProcessExited(h.Now, Refused: true));
+
+        Check.That(h.State).IsEqualTo(SupervisorState.IdleWatch);
+        Check.That(h.Strikes).IsEqualTo(0);
+        Check.That(h.PendingLaunchAt).IsNull();
+    }
+
+    /// <summary>D8: a stand-down or a FallenBack retry ends the wait; neither may leave an old start
+    /// time behind to shorten the next one.</summary>
+    [Fact]
+    public void TheCrashWait_EndsOnStandDownHeartbeatAndRetry()
+    {
+        var h = new Harness();
+        h.Handle(new LaunchRequest(h.Now));
+        h.Handle(new PreviousInstanceCrashed(h.Now));
+        Check.That(h.Machine.CrashWaitSince).IsNotNull();
+        var since = h.Machine.CrashWaitSince;
+        h.Handle(new PreviousInstanceCrashed(h.Now.AddSeconds(30)));
+        Check.WithCustomMessage("a second record must not restart the wait")
+            .That(h.Machine.CrashWaitSince).IsEqualTo(since);
+        h.Handle(new SupervisionDisabled(h.Now));
+        Check.That(h.Machine.CrashWaitSince).IsNull();
+
+        h.Handle(new LaunchRequest(h.Now));
+        h.Handle(new PreviousInstanceCrashed(h.Now));
+        h.Handle(new HeartbeatReceived(h.Now));
+        Check.That(h.Machine.CrashWaitSince).IsNull();
+
+        // The relaunched instance crashes before its first heartbeat: a new crash, a new wait.
+        var crashedAgain = new Harness();
+        crashedAgain.Handle(new LaunchRequest(crashedAgain.Now));
+        crashedAgain.Handle(new PreviousInstanceCrashed(crashedAgain.Now));
+        crashedAgain.Crash();
+        Check.That(crashedAgain.State).IsEqualTo(SupervisorState.Recovering);
+        Check.That(crashedAgain.Machine.CrashWaitSince).IsNull();
+
+        var retried = new Harness();
+        retried.Handle(new LaunchRequest(retried.Now));
+        retried.Handle(new PreviousInstanceCrashed(retried.Now));
+        retried.Handle(new ProcessExited(retried.Now.AddSeconds(121), Refused: true));
+        Check.That(retried.State).IsEqualTo(SupervisorState.FallenBack);
+        retried.Retry();
+        Check.That(retried.Machine.CrashWaitSince).IsNull();
+    }
+
+    /// <summary>D8 control: real repeated crashes keep their safety net — MaxRetries (3) attempts,
+    /// then the fallback AT.</summary>
+    [Fact]
+    public void Scenario16_RepeatedRealCrashes_StillFallBack()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+
+        for (var crash = 0; crash < 4; crash++)
+        {
+            Check.That(h.State).IsNotEqualTo(SupervisorState.FallenBack);
+            h.Crash();
+            h.Run(20);                                       // past the 0/5/15 s backoff
+        }
+
+        Check.That(h.State).IsEqualTo(SupervisorState.FallenBack);
+        Check.That(h.Fallbacks).IsEqualTo(1);
+        Check.That(h.Strikes).IsEqualTo(4);
+    }
+
+    /// <summary>D8 control: a truly HUNG app (no crash, so Windows records none) that cannot be
+    /// killed keeps its mutex. The owner has no input meanwhile, so this must reach the fallback AT
+    /// as fast as before D8.</summary>
+    [Fact]
+    public void Scenario17_HungAppThatNeverCrashed_FallsBackAsFastAsBefore()
+    {
+        var h = new Harness();
+        h.Startup();
+        h.Run(2);
+        h.Heartbeat();
+        h.Run(2);
+        var hungAt = h.TickCount;
+
+        h.LockHeldUntil = DateTime.MaxValue;                 // no crash record
+        h.Run(200);
+
+        Check.That(h.State).IsEqualTo(SupervisorState.FallenBack);
+        Check.That(h.RefusedLaunches).IsEqualTo(3);
+        Check.That(h.Strikes).IsEqualTo(4);
+        // Measured before D8: stale after 20 s, then refused launches on the 0/5/15 s backoff.
+        Check.WithCustomMessage($"fell back {h.FallenBackAtTick - hungAt} ticks after the hang")
+            .That(h.FallenBackAtTick!.Value - hungAt).IsStrictlyLessThan(46);
     }
 }

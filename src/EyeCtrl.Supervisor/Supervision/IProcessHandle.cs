@@ -9,6 +9,12 @@ public interface IProcessHandle
 {
     int Id { get; }
     bool HasExited { get; }
+    /// <summary>The exit code of an exited process; null while it runs or when it cannot be read.</summary>
+    int? ExitCode { get; }
+    /// <summary>D8: true until the OS process object is signalled, i.e. until the last thread is gone
+    /// and its mutexes are released. Not the inverse of <see cref="HasExited"/>, which can report an
+    /// exit code while the process is still being torn down. False when it cannot be read.</summary>
+    bool IsStillRunning { get; }
     string? ExePath { get; }
     DateTime? StartTime { get; }
     event Action Exited;

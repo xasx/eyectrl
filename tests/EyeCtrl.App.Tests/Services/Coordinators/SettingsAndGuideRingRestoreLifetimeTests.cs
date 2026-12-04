@@ -10,6 +10,7 @@ using EyeCtrl.App.Services.Coordinators;
 using EyeCtrl.App.Tests.Fixtures;
 using EyeCtrl.App.Tests.Services;
 using EyeCtrl.Core;
+using EyeCtrl.Core.Diagnostics;
 using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Processing;
 using EyeCtrl.Core.Services;
@@ -330,6 +331,108 @@ public class SettingsAndGuideRingRestoreLifetimeTests
         {
             if (!ring.IsClosed)
                 ring.Close();
+        }
+    }
+
+    // ── the Settings Closed path's other subscriber: LagMarkWindow (review-01 F1) ───────────────
+
+    /// <summary>
+    /// Wires the lag-mark host exactly as App.xaml.cs:680-706 does: the live instrument gate is on,
+    /// and <c>postToUi</c> is <c>Dispatcher.Invoke</c>, so the Settings close runs the host inline.
+    /// </summary>
+    private static LagMarkHost NewLagMarkHost(Harness h, LagMarkWindow lagWindow) =>
+        new(h.Messenger,
+            lagWindow,
+            new DispatchLatencyProbe(),
+            isInstrumentOn: () => true,
+            isSettingsOpen: () => h.Modal.SettingsOpen,
+            isProbeOpen: () => h.Modal.ProbeOpen,
+            now: () => DateTime.Now,
+            postToUi: work => Dispatcher.CurrentDispatcher.Invoke(work),   // App.xaml.cs:691
+            log: _ => { },
+            isGuideOpen: () => h.Modal.GuideOpen,
+            isBackstageOpen: () => h.Modal.BackstageOpen);
+
+    /// <summary>
+    /// Review-01 F1, RV-P1's shape: <c>OnSettingsWindowClosed</c> raises <c>SettingsOpenChanged</c>
+    /// BARE, and production subscribes <see cref="LagMarkHost"/> with <c>postToUi = Dispatcher.Invoke</c>
+    /// (runs inline). With the lag-mark window already closed by the teardown, the host's re-show
+    /// ran <c>LagMarkWindow.ShowButton → ShowWindow → Show()</c> on the closed window and threw the
+    /// same <see cref="InvalidOperationException"/> BEFORE D7's ring guard. The lag-mark button is a
+    /// session fixture with no post-close re-show: the fix names <c>IsClosed</c> at the leaf.
+    /// </summary>
+    [StaFact(Timeout = 30000)]
+    public void SettingsClose_WithTheLagMarkWindowClosedFirst_DoesNotShowTheClosedLagMark()
+    {
+        var ring = NewRing();
+        // Prepared and closed before it is ever shown: nothing can paint.
+        var lagWindow = InvisibleTestWindow.Prepare(new LagMarkWindow(dwellMs: 700));
+        lagWindow.Close();                                    // the teardown closes the instruments too
+        try
+        {
+            ring.Show();
+            var probe = new RingWindowProbe(ring);
+            using var h = new Harness(probe);
+            var host = NewLagMarkHost(h, lagWindow);
+            h.Modal.SettingsOpenChanged += host.OnSettingsOpenChanged;   // App.xaml.cs:706
+            h.Modal.SettingsOpen = true;
+
+            ring.Close();                                     // the teardown closes the overlays first
+
+            var escaped = RunBounded(
+                () => h.Coordinator.OnSettingsWindowClosed(null, EventArgs.Empty),
+                () => !h.Modal.SettingsOpen);
+
+            Check.WithCustomMessage(
+                    escaped is null
+                        ? "the Settings close path failed unexpectedly"
+                        : $"the Settings close path threw {escaped.GetType().Name}: {escaped}")
+                .That(escaped).IsNull();
+            Check.That(h.Modal.SettingsOpen).IsFalse();
+            Check.WithCustomMessage(
+                    "the Settings close path showed the lag-mark window the teardown had already closed")
+                .That(lagWindow.IsVisible).IsFalse();
+        }
+        finally
+        {
+            if (!ring.IsClosed) ring.Close();
+            if (!lagWindow.IsClosed) lagWindow.Close();
+        }
+    }
+
+    /// <summary>
+    /// The live branch: an open lag-mark window must still be shown when Settings closes (the host
+    /// hides it while Settings is up). A guard that always skips must fail this.
+    /// </summary>
+    [StaFact(Timeout = 30000)]
+    public void SettingsClose_WithALiveLagMarkWindow_StillShowsTheButton()
+    {
+        var ring = NewRing();
+        var lagWindow = InvisibleTestWindow.Prepare(new LagMarkWindow(dwellMs: 700));
+        try
+        {
+            ring.Show();
+            var probe = new RingWindowProbe(ring);
+            using var h = new Harness(probe);
+            var host = NewLagMarkHost(h, lagWindow);
+            h.Modal.SettingsOpenChanged += host.OnSettingsOpenChanged;
+            h.Modal.SettingsOpen = true;
+            host.OnSettingsOpenChanged(true);                  // Settings was open: the button is down
+            Check.That(lagWindow.IsShowing).IsFalse();
+
+            var escaped = RunBounded(
+                () => h.Coordinator.OnSettingsWindowClosed(null, EventArgs.Empty),
+                () => !h.Modal.SettingsOpen);
+
+            Check.That(escaped).IsNull();
+            Check.WithCustomMessage("an open lag-mark window must still be shown when Settings closes")
+                .That(lagWindow.IsShowing).IsTrue();
+            Check.That(lagWindow.IsVisible).IsTrue();
+        }
+        finally
+        {
+            if (!ring.IsClosed) ring.Close();
+            if (!lagWindow.IsClosed) lagWindow.Close();
         }
     }
 

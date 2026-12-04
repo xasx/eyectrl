@@ -11,6 +11,29 @@ using Xunit;
 [Collection(GlobalSerilogLoggerCollection.Name)]
 public class ProcessControllerTests
 {
+    [Theory]
+    [InlineData(false, false, true)]     // bound process not yet gone
+    [InlineData(true, true, true)]       // bound one gone (or none of ours), the App mutex exists
+    [InlineData(true, false, false)]
+    public void PreviousInstanceRunning_IsTheBoundProcessOrTheAppMutex(
+        bool boundExited, bool mutexExists, bool expected)
+    {
+        var controller = CreateController(out _, hasExited: boundExited);
+        controller.Launch("test.exe", paused: false);
+
+        Check.That(controller.PreviousInstanceRunning(() => mutexExists)).IsEqualTo(expected);
+    }
+
+    [Fact]
+    public void PreviousInstanceRunning_WithNothingBound_IsTheAppMutexAlone()
+    {
+        // D8: the 01.12 case. Adopt had failed, so only the mutex told the instance was there.
+        var controller = CreateController(out _);
+
+        Check.That(controller.PreviousInstanceRunning(() => true)).IsTrue();
+        Check.That(controller.PreviousInstanceRunning(() => false)).IsFalse();
+    }
+
     [Fact]
     public void Launch_ClearsKillInitiated()
     {
@@ -540,6 +563,8 @@ public class ProcessControllerTests
 
         public int Id { get; }
         public bool HasExited { get; set; }
+        public int? ExitCode { get; set; }
+        public bool IsStillRunning => !HasExited;
         public string? ExePath { get; set; }
         public DateTime? StartTime { get; set; }
         public event Action? Exited;

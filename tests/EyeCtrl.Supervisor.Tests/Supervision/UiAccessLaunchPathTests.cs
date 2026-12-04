@@ -177,6 +177,10 @@ public class UiAccessLaunchPathTests
 
         bool ISupervisionClockHost.SupervisionEnabled => SupervisionEnabled;
 
+        bool ISupervisionClockHost.PreviousInstanceStillRunning => false;
+
+        bool ISupervisionClockHost.PreviousInstanceCrashRecorded => false;
+
         void ISupervisionClockHost.ClearPendingLaunch() => PendingLaunchAt = null;
 
         LaunchAttemptResult ISupervisionClockHost.TryLaunchPendingNow()

@@ -1451,6 +1451,11 @@
       "Count": 1
     },
     {
+      "Path": "src/EyeCtrl.Supervisor/Supervision/CrashEvidence.cs",
+      "Literal": "$\"*[System[Provider[@Name='Application Error'] and (EventID=1000) and TimeCreated[timediff(@SystemTime) <= {(long)Lookback.TotalMilliseconds}]]]\"",
+      "Count": 1
+    },
+    {
       "Path": "src/EyeCtrl.Supervisor/Supervision/UiAccessLaunchFailure.cs",
       "Literal": "\"Win32 740 (ERROR_ELEVATION_REQUIRED): a CreateProcess of the uiAccess App slipped through; the App must be started through ShellExecute\"",
       "Count": 1

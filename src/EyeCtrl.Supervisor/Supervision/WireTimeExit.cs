@@ -47,7 +47,8 @@ internal static class WireTimeExit
         if (boundProcess is null || !boundProcess.HasExited) return null;
 
         var pid = boundProcess.Id;
-        post(() => feed(new ProcessExited(now(), pid)));
+        var refused = ProcessExited.IsRefusal(boundProcess.ExitCode);   // read before a rebind disposes it
+        post(() => feed(new ProcessExited(now(), pid, refused)));
         return pid;
     }
 }

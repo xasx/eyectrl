@@ -204,6 +204,66 @@ public class ToolbarSummonSideDepthTests
         Check.That(Look(sut, vis, At("Top", BesideX, 70))).IsFalse();
     }
 
+    // ── paused: the way out is never made harder (fixup-01) ──
+
+    [Theory]
+    [InlineData("Top", 3500)]
+    [InlineData("Bottom", 3500)]
+    [InlineData("Left", 2250)]
+    [InlineData("Right", 2250)]
+    public void WhilePaused_TheWholeEdgeKeepsTheSummonDepth(string edge, double beside)
+    {
+        // The edge summon is a gaze way out of Paused and the pause strip marks the whole edge. A
+        // false summon while paused costs nothing; a missed one can strand the owner.
+        // Mutation: drop the paused exemption → the paused side look does not summon → RED.
+        var active = Hidden(out var activeVis, edge);
+        Check.WithCustomMessage("active: a 60 px look beside the toolbar must not summon")
+            .That(Look(active, activeVis, At(edge, beside, 60))).IsFalse();
+
+        var paused = Hidden(out var pausedVis, edge);
+        paused.SetPaused(true);
+        Check.WithCustomMessage("paused: a 60 px look beside the toolbar must summon")
+            .That(Look(paused, pausedVis, At(edge, beside, 60))).IsTrue();
+    }
+
+    [Fact]
+    public void LeavingPause_BringsTheSideRuleBack()
+    {
+        var sut = Hidden(out var vis);
+        sut.SetPaused(true);
+        sut.SetPaused(false);
+
+        Check.That(Look(sut, vis, At("Top", BesideX, 60))).IsFalse();
+    }
+
+    [Fact]
+    public void WhilePaused_ASideRunIsLoggedAtTheSummonDepth_NotAsBesideTheToolbar()
+    {
+        var sut = Hidden(out _);
+        var log = new List<string>();
+        sut.AttachDiagnostics(log.Add);
+        sut.SetPaused(true);
+        for (var i = 0; i < 6; i++)
+            sut.Feed(At("Top", BesideX, 60), i * 30_000L);
+
+        var line = log.Single(l => l.StartsWith("summon run started", StringComparison.Ordinal));
+        Check.That(line).Contains("margin=50");
+        Check.That(line).Not.Contains("beside the toolbar");
+    }
+
+    [Fact]
+    public void TheCoordinator_MirrorsPauseIntoTheController()
+    {
+        // The exemption is only as good as this mirror; pinned at the source like the other wiring.
+        var source = Regex.Replace(
+            SourceScanner.StripComments(File.ReadAllText(Path.Combine(SourceScanner.RepoRoot().FullName,
+                "src", "EyeCtrl.App", "Services", "Coordinators", "ToolbarLifecycleCoordinator.cs"))),
+            @"\s+", string.Empty);
+
+        Check.That(source.Contains(
+            "varpaused=msg.NewState==InteractionState.Paused;_autoHide?.SetPaused(paused);")).IsTrue();
+    }
+
     // ── the log lines ──
 
     [Fact]

@@ -764,6 +764,11 @@ public sealed class ToolbarAutoHideController
     /// pick I1): the summon depth within the toolbar's span along that edge, the side depth beside
     /// it (<paramref name="beside"/>), and never shallower than the summon depth.
     /// <para>
+    /// WHILE PAUSED there is no side rule: the whole edge keeps the summon depth. The edge summon is
+    /// a gaze way out of Paused and the pause strip marks the whole edge; a false summon while
+    /// paused is harmless, a missed one is not.
+    /// </para>
+    /// <para>
     /// WHY: the 30.11 sitting's false summons all began beside the toolbar, where the browser's tabs
     /// are; the tracker reads that top row 25-45 px above the screen, so plain reading crossed the
     /// 50 px line. 23 of the 25 summons the owner then used began inside the span.
@@ -779,7 +784,7 @@ public sealed class ToolbarAutoHideController
     {
         var t = _timings;
         beside = false;
-        if (t.SideDepthPx <= t.OffScreenMarginPx) return t.OffScreenMarginPx;
+        if (_paused || t.SideDepthPx <= t.OffScreenMarginPx) return t.OffScreenMarginPx;
 
         var rect = _geometry.ToolbarRect;
         if (rect.Width <= 0 || rect.Height <= 0) return t.OffScreenMarginPx;

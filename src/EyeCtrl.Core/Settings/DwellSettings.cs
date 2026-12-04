@@ -140,9 +140,9 @@ public partial class DwellSettings : ObservableObject, IValidatable
     /// How far, in physical pixels, the gaze must reach past the docked edge before a summon run
     /// starts BESIDE the toolbar's span (D5b): the tracker reads the screen's top row, where the
     /// browser tabs are, 25–45 px above the screen. A value at or below
-    /// <see cref="ToolbarSummonDepthPx"/> makes the sides behave like the span. Valid range: 20–200.
-    /// A new property, so an existing file picks up the default from the initializer. No Settings
-    /// row.
+    /// <see cref="ToolbarSummonDepthPx"/> makes the sides behave like the span. Ignored while
+    /// paused. Valid range: 20–200. A new property, so an existing file picks up the default from
+    /// the initializer. No Settings row.
     /// </summary>
     [ObservableProperty] private int _toolbarSummonSideDepthPx = 100;
 

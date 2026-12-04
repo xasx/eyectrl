@@ -18,10 +18,12 @@ public class WireTimeExitTests
 {
     private static readonly DateTime T0 = new(2026, 10, 24, 12, 0, 0, DateTimeKind.Utc);
 
-    private sealed class FakeProcess(bool hasExited, int id = 4242) : IProcessHandle
+    private sealed class FakeProcess(bool hasExited, int id = 4242, int? exitCode = null) : IProcessHandle
     {
         public int Id => id;
         public bool HasExited => hasExited;
+        public int? ExitCode => exitCode;
+        public bool IsStillRunning => !hasExited;
         public string? ExePath => null;
         public DateTime? StartTime => null;
         public event Action? Exited { add { } remove { } }
@@ -68,6 +70,21 @@ public class WireTimeExitTests
 
         /// <summary>RetryNow's <c>dialog.Close()</c> for the episode it is retrying.</summary>
         public void CloseEpisodeDialog() => DialogsOpen--;
+    }
+
+    [Theory]
+    [InlineData(73, true)]
+    [InlineData(0, false)]
+    [InlineData(-1, false)]
+    [InlineData(null, false)]
+    public void AWireTimeExit_CarriesWhetherTheInstanceWasRefused(int? exitCode, bool refused)
+    {
+        SupervisionInput? fed = null;
+
+        WireTimeExit.PostIfExited(
+            new FakeProcess(hasExited: true, id: 7, exitCode), work => work(), input => fed = input, () => T0);
+
+        Check.That(fed).IsEqualTo(new ProcessExited(T0, 7, refused));
     }
 
     [Fact]

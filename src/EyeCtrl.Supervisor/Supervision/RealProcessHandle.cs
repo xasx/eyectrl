@@ -21,6 +21,26 @@ internal sealed class RealProcessHandle : IProcessHandle
     public int Id => _handle.Id;
     public bool HasExited => _handle.HasExited;
 
+    public int? ExitCode
+    {
+        get
+        {
+            try { return _handle.HasExited ? _handle.ExitCode : null; }
+            catch { return null; }
+        }
+    }
+
+    /// <summary>WaitForExit(0) tests the process object's signalled state. A handle that cannot be
+    /// waited on reads as gone: the single-instance mutex probe still guards the relaunch.</summary>
+    public bool IsStillRunning
+    {
+        get
+        {
+            try { return !_handle.WaitForExit(0); }
+            catch { return false; }
+        }
+    }
+
     /// <summary>
     /// The bound process's image path, or null when it cannot be read. <see cref="Process.MainModule"/>
     /// throws on a 64/32-bit bitness mismatch or access denied, and once the process has exited — the

@@ -1,6 +1,7 @@
 namespace EyeCtrl.Supervisor.Supervision;
 
 using System;
+using EyeCtrl.Core.Services;
 
 public abstract record SupervisionInput(DateTime At);
 public sealed record LaunchRequest(DateTime At) : SupervisionInput(At);     // logon+StartOnBoot / tray "Launch now"
@@ -16,8 +17,15 @@ public sealed record GazeStreamDead(DateTime At) : SupervisionInput(At);
 /// rebinds, an <c>Exited</c> callback marshalled for the previous instance would otherwise strike
 /// the fresh launch for a crash it did not have.
 /// </param>
-public sealed record ProcessExited(DateTime At, int? Pid = null) : SupervisionInput(At)
+/// <param name="Refused">
+/// D8: the instance exited with <see cref="AppExitCodes.SingleInstanceRefused"/> — it lost the
+/// single-instance mutex and never ran.
+/// </param>
+public sealed record ProcessExited(DateTime At, int? Pid = null, bool Refused = false) : SupervisionInput(At)
 {
+    /// <summary>True when <paramref name="exitCode"/> says the instance was refused, not crashed.</summary>
+    public static bool IsRefusal(int? exitCode) => exitCode == AppExitCodes.SingleInstanceRefused;
+
     /// <summary>True when this exit may count against the process the supervisor is bound to.
     /// Untagged exits (<see cref="Pid"/> null) keep the pre-existing behaviour for probes and
     /// machine tests; a tagged exit is accepted only for the pid currently bound.</summary>
@@ -37,6 +45,10 @@ public sealed record FallenBackRetry(DateTime At) : SupervisionInput(At);    // 
 /// <summary>A launch attempt actually started a process (ticket 06-C). Stamps the launch clock the
 /// startup grace measures, so the grace covers the process's start, not the decision to recover.</summary>
 public sealed record LaunchExecuted(DateTime At) : SupervisionInput(At);
+/// <summary>D8: a relaunch is due and Windows recorded a crash of the instance it replaces. Starts the
+/// wait (<see cref="SupervisionStateMachine.CrashWaitSince"/>) during which refused launches are not
+/// crashes.</summary>
+public sealed record PreviousInstanceCrashed(DateTime At) : SupervisionInput(At);
 /// <summary>A launch attempt threw before starting a process (ticket 06-C). Books a strike instead
 /// of waiting forever for a grace that can never fire.</summary>
 /// <param name="Unrecoverable">

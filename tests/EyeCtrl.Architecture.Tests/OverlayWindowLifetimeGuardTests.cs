@@ -19,9 +19,10 @@ using EyeCtrl.App.Services;
 /// <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;</c>, in
 /// <c>SettingsUiCoordinator</c>, plus an inline guard in <c>ScrollModeController</c> — the inverse of
 /// T08's negated condition. <c>SettingsUiCoordinator.RestoreCursorRing</c> does not exist in this tree;
-/// today both coordinators call <c>OverlayManager.CursorCircle.Show()</c> UNGUARDED (see the "eighth
-/// guard site" note below for the exact call sites). Every assertion below examines only whether the
-/// CAPABILITY exists and is reachable (the type implements the interface; the field carries it
+/// today both coordinators, and others besides, call <c>OverlayManager.CursorCircle.Show()</c>
+/// UNGUARDED (see the call-site census in the "capability vs. usage" item below — a plain grep for
+/// that member access undercounts, which is the census's own point). Every assertion below examines
+/// only whether the CAPABILITY exists and is reachable (the type implements the interface; the field carries it
 /// unwrapped; <c>IsClosed</c> actually flips), never how a specific call site spells the check — so
 /// whichever shape D7 eventually lands with needs no change here, and neither would a third, future
 /// shape.
@@ -127,15 +128,27 @@ using EyeCtrl.App.Services;
 /// implementation that throws, or through a base class unrelated to <c>OverlayWindow</c>, still passes.
 /// </description></item>
 /// <item><description><b>This file proves the CAPABILITY exists and is reachable — it does not prove any
-/// restore site actually USES it.</b> In this tree there is exactly ONE guarded
-/// <c>CursorCircle.Show()</c> call site (<c>BackstageUiCoordinator.cs:607</c>) and SEVEN unguarded
-/// ones — <c>SettingsUiCoordinator.cs:183, :292, :317, :340, :708, :815</c> and
-/// <c>ScrollModeController.cs:289</c> — because D7, which would guard them, is unmerged here. Any of
-/// those seven, or a future eighth, could call <c>Show()</c>/<c>Hide()</c> on an already-closed overlay
-/// with every assertion here, and the whole suite, green: nothing in this file inspects call sites.
-/// That is a real, open limit, not something a ratchet in this file can close without a different kind
-/// of test (a call-graph or usage scan); it has been raised with the roadmap coordinator as its own
-/// decision.</description></item>
+/// restore site actually USES it.</b> A plain <c>CursorCircle.Show()</c> grep UNDERCOUNTS: a call site
+/// that aliases <c>OverlayManager.CursorCircle</c> to a local first — <c>var cursorCircle = ...;</c>,
+/// then <c>cursorCircle.Show();</c> lines or even methods later — never shows up under that string.
+/// That is why the census below was built from every <c>.Show()</c> call on a <c>CursorCircle</c>-typed
+/// reference, direct or aliased, not from a grep for the member-access text. In this tree there is
+/// exactly ONE guarded call site (<c>BackstageUiCoordinator.cs:607/:613</c>) and TEN more that are
+/// unguarded by lifetime (guarded only by a view-model/modal flag, or not guarded at all):
+/// <c>SettingsUiCoordinator.cs:183, :292, :317, :340, :708, :815</c>,
+/// <c>ScrollModeController.cs:289</c>, <c>OverlayVmBindingCoordinator.cs:194</c>, and — found only by
+/// tracing the local alias, not by grepping the member name —
+/// <c>OverlayMessageCoordinator.cs:322</c> and <c>:332</c>. Two more exist outside this count:
+/// <c>App.xaml.cs:1092</c> is an unconditional startup show, and <c>ProbeHost.cs:80</c> belongs to a
+/// different ticket's scope. Roadmap ticket D7 — unmerged here — would guard the six
+/// <c>SettingsUiCoordinator</c> sites through one helper, but even on D7's own branch the three sites
+/// this file's own alias-tracing found (<c>OverlayMessageCoordinator.cs:322, :332</c> and
+/// <c>OverlayVmBindingCoordinator.cs:194</c>) are STILL unguarded — so "D7 would guard them" is false
+/// of those three specifically. Any of the ten, or one not yet written, could call
+/// <c>Show()</c>/<c>Hide()</c> on an already-closed overlay with every assertion here, and the whole
+/// suite, green: nothing in this file inspects call sites. That is a real, open limit, not something a
+/// ratchet in this file can close without a different kind of test (a call-graph or usage scan); it has
+/// been raised with the roadmap coordinator as its own decision.</description></item>
 /// </list>
 /// <para>
 /// Every scanning assertion below asserts its own discovered set is non-empty AND contains a named

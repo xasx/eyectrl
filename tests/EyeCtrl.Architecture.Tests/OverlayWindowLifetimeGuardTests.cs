@@ -474,8 +474,10 @@ public class OverlayWindowLifetimeGuardTests
             // file only, and this bounds check then confirms only that the signature sits inside A class
             // of that name IN THAT FILE, never that it is the only file declaring that name; (b) the
             // upper bound is the next `class` token of ANY kind, nested classes included, not the next
-            // TOP-LEVEL class. `FirstRunGuideWindow.xaml.cs`'s nested `InertRegistrar` (:618) is the live
-            // example — `FirstRunGuideWindow.OnClosed` (:151) passes only because it is written before
+            // TOP-LEVEL class — or a STRING LITERAL matching `class <word>` (a log message, say), since
+            // `StripLineAndBlockComments` strips `//` and `/* */` but not string literal contents.
+            // `FirstRunGuideWindow.xaml.cs`'s nested `InertRegistrar` (:618) is the live example of the
+            // first — `FirstRunGuideWindow.OnClosed` (:151) passes only because it is written before
             // `InertRegistrar`'s declaration, not because nesting is irrelevant to the bound. Measured
             // latent, not live: each of the eight current overriders resolves to exactly one file, so
             // (a)'s gap has nothing to exploit today.
@@ -503,11 +505,14 @@ public class OverlayWindowLifetimeGuardTests
             if (signature.Index < classDecl.Index || signature.Index >= classUpperBound)
             {
                 violations.Add($"{type.Name} ({file.Relative}): the OnClosed signature is not within " +
-                                type.Name + "'s bounds as this scan computes them. If " + type.Name +
-                                " declares a NESTED class above its OnClosed override, that nested " +
-                                "declaration lowers the upper bound — move the nested class below the " +
-                                "override. Otherwise the signature belongs to a different class: split " +
-                                "the file or scope the parse. This is NOT a missing base.OnClosed report.");
+                                type.Name + "'s bounds as this scan computes them. The upper bound is " +
+                                "the next text matching \"class <word>\" after " + type.Name + "'s " +
+                                "declaration — comments are stripped, but NESTED class declarations and " +
+                                "STRING LITERALS are not. If any such text sits above " + type.Name +
+                                "'s OnClosed override, move it below the override (or rephrase the " +
+                                "literal). Otherwise the signature genuinely belongs to a different " +
+                                "class: split the file or scope the parse. This is NOT a missing " +
+                                "base.OnClosed report.");
                 continue;
             }
 

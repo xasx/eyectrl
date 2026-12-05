@@ -14,14 +14,17 @@ using EyeCtrl.App.Services;
 /// and one in <c>ScrollModeController</c>, so this protects the PATTERN, not just the one call site.
 /// <para>
 /// <b>Deliberately, this file never scans for the guard's call SHAPE</b> — not the negated pattern match
-/// T08 used, not any other idiom. D7 landed with a different shape from T08's: an early return,
-/// <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;</c>
-/// (<c>SettingsUiCoordinator.RestoreCursorRing</c>) plus an inline guard in
-/// <c>ScrollModeController</c> — the inverse of T08's negated condition. Every assertion below examines
-/// only whether the CAPABILITY exists and is reachable (the type implements the interface; the field
-/// carries it unwrapped; <c>IsClosed</c> actually flips), never how a specific call site spells the
-/// check. That is why D7's inverted shape needed no change here, and why a third, future shape would
-/// not either.
+/// T08 used, not any other idiom. Roadmap ticket D7 — UNMERGED in this tree at time of writing; do not
+/// go hunting for its method names here — plans a different shape from T08's: an early return,
+/// <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;</c>, in
+/// <c>SettingsUiCoordinator</c>, plus an inline guard in <c>ScrollModeController</c> — the inverse of
+/// T08's negated condition. <c>SettingsUiCoordinator.RestoreCursorRing</c> does not exist in this tree;
+/// today both coordinators call <c>OverlayManager.CursorCircle.Show()</c> UNGUARDED (see the "eighth
+/// guard site" note below for the exact call sites). Every assertion below examines only whether the
+/// CAPABILITY exists and is reachable (the type implements the interface; the field carries it
+/// unwrapped; <c>IsClosed</c> actually flips), never how a specific call site spells the check — so
+/// whichever shape D7 eventually lands with needs no change here, and neither would a third, future
+/// shape.
 /// </para>
 /// <para>
 /// The guard's correctness rests on three separate, independently breakable facts, so this file makes
@@ -62,6 +65,21 @@ using EyeCtrl.App.Services;
 /// hunting for came from reflection and must be fully accounted for.
 /// </para>
 /// <para>
+/// <b>The per-file signature lookup is not exempt from the same "silently wrong" risk.</b> A file with
+/// two classes, or a hand-written partial class split across files, could make the regex grab a
+/// signature that is not the located type's own. Two checks close this, in order: more than one
+/// matching signature in the located file is a named violation (ambiguous — cannot attribute to a
+/// specific class), and — even with exactly one — its index must fall between the located
+/// <c>class T</c> declaration and the next <c>class</c> declaration in the same file (or end-of-file,
+/// if none), or that too is a named violation. Neither extracts a method body — the brace walk stays
+/// limited to reading an already-attributed signature's body, never used to decide attribution itself
+/// — so neither reintroduces the escape-handling risk a full class-body scope would carry at scale.
+/// Measured against the current tree: of the eight real overriders, only
+/// <c>FirstRunGuideWindow.xaml.cs</c> declares a second class, and its own <c>OnClosed</c> precedes
+/// that second declaration, so today's scan is unaffected — this closes a FUTURE cross-file-split
+/// failure mode, not a historical bug.
+/// </para>
+/// <para>
 /// <b>Scope: <c>EyeCtrl.App</c> only — deliberately, not tidiness.</b> <c>FakeCursorCircleOverlay</c>
 /// (<c>EyeCtrl.App.Tests/Services/TestFakes.cs</c>) implements <see cref="ICursorCircleOverlay"/> and
 /// deliberately NOT <see cref="IOverlayWindowLifetime"/> — the same shape <c>IGazeProviderDecorator</c>
@@ -69,8 +87,9 @@ using EyeCtrl.App.Services;
 /// single-assertion test (reviewer's M2). Scanning test assemblies would redden that intentional
 /// omission; the next person would then "fix" the fake, which would silently destroy the M2 mutation
 /// separation on the very crash-fix test this whole guard exists for. Confirmed directly: a full,
-/// unmutated suite run shows no RED anywhere that constructs <c>FakeCursorCircleOverlay</c> (see
-/// TICKET-08B-REPORT.md) — the scope is not just declared here, it was checked to actually hold.
+/// unmutated suite run shows no RED anywhere that constructs <c>FakeCursorCircleOverlay</c> (see the
+/// epic artifact at <c>artifacts/tickets/08b-overlay-lifetime-ratchet</c>, not an untracked worktree
+/// file) — the scope is not just declared here, it was checked to actually hold.
 /// </para>
 /// <para>
 /// <b>Deliberately excluded from the guarded set</b> (<see cref="GuardedOverlays"/>), both declared in
@@ -108,11 +127,15 @@ using EyeCtrl.App.Services;
 /// implementation that throws, or through a base class unrelated to <c>OverlayWindow</c>, still passes.
 /// </description></item>
 /// <item><description><b>This file proves the CAPABILITY exists and is reachable — it does not prove any
-/// restore site actually USES it.</b> An eighth guard site added later could call <c>Show()</c>/<c>Hide()</c>
-/// on an already-closed overlay with every assertion here, and the whole suite, green: nothing in this
-/// file inspects call sites. That is a real, open limit, not something a ratchet in this file can close
-/// without a different kind of test (a call-graph or usage scan); it has been raised with the roadmap
-/// coordinator as its own decision.</description></item>
+/// restore site actually USES it.</b> In this tree there is exactly ONE guarded
+/// <c>CursorCircle.Show()</c> call site (<c>BackstageUiCoordinator.cs:607</c>) and SEVEN unguarded
+/// ones — <c>SettingsUiCoordinator.cs:183, :292, :317, :340, :708, :815</c> and
+/// <c>ScrollModeController.cs:289</c> — because D7, which would guard them, is unmerged here. Any of
+/// those seven, or a future eighth, could call <c>Show()</c>/<c>Hide()</c> on an already-closed overlay
+/// with every assertion here, and the whole suite, green: nothing in this file inspects call sites.
+/// That is a real, open limit, not something a ratchet in this file can close without a different kind
+/// of test (a call-graph or usage scan); it has been raised with the roadmap coordinator as its own
+/// decision.</description></item>
 /// </list>
 /// <para>
 /// Every scanning assertion below asserts its own discovered set is non-empty AND contains a named
@@ -120,7 +143,10 @@ using EyeCtrl.App.Services;
 /// mis-written filter makes a reflection or regex scan find nothing, and "every discovered item
 /// satisfies X" is vacuously true over an empty set. That is this project's single most-repeated ratchet
 /// defect shape (see <c>NoVisibleTestWindowGuardTests</c>, <c>DecoratorForwardingTests</c>), so each
-/// assertion here fails loudly, by name, before it is allowed to mean anything.
+/// assertion here fails loudly, by name, before it is allowed to mean anything. The per-file signature
+/// lookup above follows an analogous but distinct discipline — it is a one-to-one lookup, not a
+/// collection scan, so "non-empty + named anchor" does not apply to it as written; it fails loudly, by
+/// name, on ambiguous or misattributed instead, which is the same spirit applied to a different shape.
 /// </para>
 /// <para>
 /// <b>Assertion 2 has no "shrinking enumerable" failure mode at all</b> — unlike assertions 1 and 3, it
@@ -132,8 +158,9 @@ using EyeCtrl.App.Services;
 /// expected" state for a single pinned target to fall into.
 /// </para>
 /// <para>
-/// <b>Which <c>Check</c> actually fired in each of the three mutation proofs</b> (TICKET-08B-REPORT.md
-/// has the full output): M1 (a type implementing <see cref="ICursorCircleOverlay"/> without lifetime)
+/// <b>Which <c>Check</c> actually fired in each of the three mutation proofs</b> (the epic artifact at
+/// <c>artifacts/tickets/08b-overlay-lifetime-ratchet</c> has the full output, not an untracked worktree
+/// file): M1 (a type implementing <see cref="ICursorCircleOverlay"/> without lifetime)
 /// fired the LAST check in assertion 1 (the lifetime-violation list) — the two anti-vacuity checks
 /// before it passed on real, undisturbed data. M2 (the property wrapped in a cast) fired the SECOND of
 /// assertion 2's two regex checks — the first (the field-type pin) passed, confirming the mutation did
@@ -300,8 +327,14 @@ public class OverlayWindowLifetimeGuardTests
         // not regex. Reflection cannot "almost" find a type depending on indentation or line breaks, so
         // this half of the scan has no silent-undercount failure mode the way a source-text regex scan
         // would.
+        // Deliberately NOT IsAbstract: false here — an abstract intermediate between a concrete leaf
+        // and OverlayWindow is still a link in the chain: if it overrides OnClosed without calling
+        // base.OnClosed(e), OverlayWindow.cs:66 never runs even though the concrete leaf below it
+        // dutifully calls ITS base.OnClosed, which only reaches the abstract intermediate's override,
+        // not OverlayWindow's. (Contrast the GuardedOverlays scan above, where IsAbstract: false is
+        // correct: an abstract type can never be what OverlayManager actually hands out.)
         var subclasses = appAssembly.GetTypes()
-            .Where(t => t is { IsClass: true, IsAbstract: false } && t != typeof(OverlayWindow)
+            .Where(t => t.IsClass && t != typeof(OverlayWindow)
                         && typeof(OverlayWindow).IsAssignableFrom(t))
             .ToList();
 
@@ -357,12 +390,49 @@ public class OverlayWindowLifetimeGuardTests
                 continue;
             }
 
-            var signature = Regex.Match(file.Text, @"protected\s+override\s+void\s+OnClosed\s*\(\s*EventArgs\s+\w+\s*\)");
+            // A file with more than one OnClosed signature cannot be attributed to a specific type by
+            // this regex (it is not scoped to the class body — scoping it would need a full brace-aware
+            // class-body extraction, which ExtractBracedBody's escape handling cannot do safely for a
+            // ~1500-line class without risking the opposite failure mode). Named as its own violation
+            // rather than silently matching the first signature in the file, which could belong to a
+            // different class entirely.
+            var sigs = Regex.Matches(file.Text, @"protected\s+override\s+void\s+OnClosed\s*\(\s*EventArgs\s+\w+\s*\)");
+            if (sigs.Count > 1)
+            {
+                violations.Add($"{type.Name} ({file.Relative}): {sigs.Count} OnClosed signatures in one " +
+                                "file, so this body cannot be attributed to " + type.Name + " — split the " +
+                                "file or scope the parse to the class. This is NOT a missing base.OnClosed " +
+                                "report.");
+                continue;
+            }
+
+            var signature = sigs.Count == 1 ? sigs[0] : Match.Empty;
             if (!signature.Success)
             {
                 violations.Add($"{type.Name} ({file.Relative}): reflection confirms an OnClosed " +
                                 "override but the signature-extraction regex found none in its file — " +
                                 "the regex needs to be updated, not silently trusted");
+                continue;
+            }
+
+            // Exactly one signature in the file is not enough: a hand-written partial class whose
+            // OnClosed lives in a DIFFERENT file, sharing this file with an unrelated class that has
+            // its own (different) OnClosed, would also show exactly one signature here — the WRONG
+            // class's. Close it with an index comparison, not a brace walk (a walk would need
+            // ExtractBracedBody over whole classes, whose escape handling is unsafe at that scale —
+            // see the note on :430 below): the signature must fall between this located "class T"
+            // declaration and the next "class" declaration in the same file (or end-of-file, if none).
+            var classDecl = Regex.Match(file.Text, $@"class\s+{Regex.Escape(type.Name)}\b");
+            var nextClassDecl = Regex.Matches(file.Text, @"\bclass\s+\w+")
+                .Where(m => m.Index > classDecl.Index)
+                .FirstOrDefault();
+            var classUpperBound = nextClassDecl?.Index ?? file.Text.Length;
+            if (signature.Index < classDecl.Index || signature.Index >= classUpperBound)
+            {
+                violations.Add($"{type.Name} ({file.Relative}): the OnClosed signature found is not " +
+                                "inside " + type.Name + "'s own declaration, so this body cannot be " +
+                                "attributed to " + type.Name + " — split the file or scope the parse to " +
+                                "the class. This is NOT a missing base.OnClosed report.");
                 continue;
             }
 
@@ -395,8 +465,11 @@ public class OverlayWindowLifetimeGuardTests
         foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-            if (relative.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
-                || relative.Contains("/bin/", StringComparison.OrdinalIgnoreCase))
+            // Path SEGMENTS, not a substring: "/obj/" never matches a top-level "obj/Debug/..." (no
+            // leading slash on a relative path), which let every generated file through unfiltered.
+            if (relative.Split('/').Any(segment =>
+                    string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             yield return (relative, StripLineAndBlockComments(File.ReadAllText(file)));

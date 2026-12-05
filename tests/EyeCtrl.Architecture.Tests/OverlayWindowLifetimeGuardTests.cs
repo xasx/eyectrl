@@ -438,9 +438,10 @@ public class OverlayWindowLifetimeGuardTests
             // a different costume. ⛔ Do NOT hoist the bounds check above this one to fix it: that would
             // send the `> 1` branch's own mutant green and invalidate the non-vacuity proof already on
             // record for this exact check — the ambiguity branch would need an entirely new mutant and a
-            // fresh RED→GREEN pair. The remedy, if this is ever hit for real, is
-            // `TICKET-08B-REVIEW-02-F1.md` §7.1 (hoist the bounds, filter `sigs` to the window before
-            // counting) — not a reflex reorder of these two checks, and not "split the file", which is
+            // fresh RED→GREEN pair. The remedy, if this is ever hit for real: hoist the bounds check
+            // above this one and filter `sigs` to the located window BEFORE counting, so ambiguity is
+            // judged only on matches that would actually be attributed to this type — not a reflex
+            // reorder of these two checks performed casually, and not "split the file", which is
             // production churn forced by a test's parser.
             var sigs = Regex.Matches(file.Text, @"protected\s+override\s+void\s+OnClosed\s*\(\s*EventArgs\s+\w+\s*\)");
             if (sigs.Count > 1)
@@ -497,6 +498,13 @@ public class OverlayWindowLifetimeGuardTests
             // enumeration order, not by any rule that favours it. If the path-segment filter is ever
             // called cosmetic and reverted, this attribution degrades with it — the two fixes are one
             // fix, not two independent ones.
+            // ⛔ Stopping rule, so a fourth trigger does not become a fourth clause: naming the RULE
+            // (the bound is the next "class <word>" text after the declaration) is what stops the
+            // message drifting as new triggers are found; this comment's own escalation path is what
+            // stops the COMMENT drifting. If a fourth trigger for a stray "class <word>" match is ever
+            // found, the answer is not another named case — it is making the bound literal-and-nesting
+            // aware: hoist the bounds check earlier and have it skip matches inside string literals and
+            // disabled blocks, rather than enumerating what produced the match.
             var classDecl = Regex.Match(file.Text, $@"class\s+{Regex.Escape(type.Name)}\b");
             var nextClassDecl = Regex.Matches(file.Text, @"\bclass\s+\w+")
                 .Where(m => m.Index > classDecl.Index)
@@ -505,14 +513,16 @@ public class OverlayWindowLifetimeGuardTests
             if (signature.Index < classDecl.Index || signature.Index >= classUpperBound)
             {
                 violations.Add($"{type.Name} ({file.Relative}): the OnClosed signature is not within " +
-                                type.Name + "'s bounds as this scan computes them. The upper bound is " +
-                                "the next text matching \"class <word>\" after " + type.Name + "'s " +
-                                "declaration — comments are stripped, but NESTED class declarations and " +
-                                "STRING LITERALS are not. If any such text sits above " + type.Name +
-                                "'s OnClosed override, move it below the override (or rephrase the " +
-                                "literal). Otherwise the signature genuinely belongs to a different " +
-                                "class: split the file or scope the parse. This is NOT a missing " +
-                                "base.OnClosed report.");
+                                type.Name + "'s bounds as this scan computes them. The bound is the " +
+                                "next text matching `class <word>` after " + type.Name + "'s own " +
+                                "declaration: comments are stripped before matching, but nested " +
+                                "declarations, string literals and #if-disabled blocks are NOT. If that " +
+                                "match is a declaration you can move, move it below the override. If " +
+                                "it is inside a string literal or a disabled block, do NOT edit " +
+                                "production text to satisfy this scan — fix the bound instead (see the " +
+                                "note directly above this check). Only if the signature genuinely " +
+                                "belongs to a different class is splitting the file or scoping the " +
+                                "parse the right answer. This is NOT a missing base.OnClosed report.");
                 continue;
             }
 

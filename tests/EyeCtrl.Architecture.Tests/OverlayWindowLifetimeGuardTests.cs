@@ -72,10 +72,13 @@ using EyeCtrl.App.Services;
 /// matching signature in the located file is a named violation (ambiguous — cannot attribute to a
 /// specific class), and — even with exactly one — its index must fall between the located
 /// <c>class T</c> declaration and the next <c>class</c> declaration in the same file (or end-of-file,
-/// if none), or that too is a named violation. Neither extracts a method body — the brace walk stays
-/// limited to reading an already-attributed signature's body, never used to decide attribution itself
-/// — so neither reintroduces the escape-handling risk a full class-body scope would carry at scale.
-/// Measured against the current tree: of the eight real overriders, only
+/// if none), or that too is a named violation. <b>Both checks are index-only</b> — they compare
+/// <c>Match.Index</c> integers, nothing more — and the brace walker that reads a method's body is
+/// entered exactly once, AFTER attribution is already settled by these two checks, never to decide
+/// attribution itself. That ordering is what keeps this safe at scale: a mis-parsed body (the
+/// escape-handling risk a full class-body scope would carry) is harmless UNLESS the walker is handed a
+/// wrongly-attributed starting point in the first place — and the index-only property is exactly what
+/// rules that out. Measured against the current tree: of the eight real overriders, only
 /// <c>FirstRunGuideWindow.xaml.cs</c> declares a second class, and its own <c>OnClosed</c> precedes
 /// that second declaration, so today's scan is unaffected — this closes a FUTURE cross-file-split
 /// failure mode, not a historical bug.
@@ -409,6 +412,36 @@ public class OverlayWindowLifetimeGuardTests
             // ~1500-line class without risking the opposite failure mode). Named as its own violation
             // rather than silently matching the first signature in the file, which could belong to a
             // different class entirely.
+            //
+            // ⚠️ Known false-red, deliberately NOT fixed here. This check runs — and `continue`s —
+            // BEFORE the index-bounds check three statements below, so the day the file genuinely
+            // contains more than one textual match of the signature regex, every overrider attributed to
+            // THAT file is reported unattributable, even where the bounds check right below would in
+            // fact attribute each one correctly (a match outside the located class's window is real
+            // ambiguity that both orderings catch correctly either way). A second `class` TOKEN is
+            // neither necessary nor sufficient for this: it needs either (a) a second `Window`-derived
+            // type in the same file whose base declares a virtual `OnClosed(EventArgs)` — zero such
+            // types exist across all eight current overrider files today — or (b) a second textual match
+            // that is not a declaration at all: a string literal, or — the dangerous one — a
+            // `#if false` / preprocessor-disabled block. `StripLineAndBlockComments` strips only `//` and
+            // `/* */`; a disabled block carrying the signature is invisible to the compiler and to
+            // reflection, fully visible to this regex, trips no OTHER ratchet (a stray string literal
+            // would hit `TextLiteralRatchetTests`; a disabled block would not), and is exactly how the
+            // original F1 defect was demonstrated. When it fires it names EVERY overrider attributed to
+            // that file, not only the newly-ambiguous one. (`Views/SettingsWindow.xaml.cs` carries four
+            // nested classes but no exposure here, since it is not an overrider file.)
+            //
+            // Direction is fail-closed (false RED, never false GREEN) — but fail-closed is not the same
+            // as safe: a false red here reads, by its own message, as "ambiguous — split the file", and
+            // a reviewer who trusts that message rather than re-deriving it could "fix" a correct
+            // assertion by deleting or working around it, which is this file's own repeated warning in
+            // a different costume. ⛔ Do NOT hoist the bounds check above this one to fix it: that would
+            // send the `> 1` branch's own mutant green and invalidate the non-vacuity proof already on
+            // record for this exact check — the ambiguity branch would need an entirely new mutant and a
+            // fresh RED→GREEN pair. The remedy, if this is ever hit for real, is
+            // `TICKET-08B-REVIEW-02-F1.md` §7.1 (hoist the bounds, filter `sigs` to the window before
+            // counting) — not a reflex reorder of these two checks, and not "split the file", which is
+            // production churn forced by a test's parser.
             var sigs = Regex.Matches(file.Text, @"protected\s+override\s+void\s+OnClosed\s*\(\s*EventArgs\s+\w+\s*\)");
             if (sigs.Count > 1)
             {
@@ -435,6 +468,33 @@ public class OverlayWindowLifetimeGuardTests
             // ExtractBracedBody over whole classes, whose escape handling is unsafe at that scale —
             // see the note on :430 below): the signature must fall between this located "class T"
             // declaration and the next "class" declaration in the same file (or end-of-file, if none).
+            //
+            // The attribution rule this rests on, stated rather than left implicit: (a) attribution is
+            // by simple name in the FIRST matching file — the `files.FirstOrDefault` above examines one
+            // file only, and this bounds check then confirms only that the signature sits inside A class
+            // of that name IN THAT FILE, never that it is the only file declaring that name; (b) the
+            // upper bound is the next `class` token of ANY kind, nested classes included, not the next
+            // TOP-LEVEL class. `FirstRunGuideWindow.xaml.cs`'s nested `InertRegistrar` (:618) is the live
+            // example — `FirstRunGuideWindow.OnClosed` (:151) passes only because it is written before
+            // `InertRegistrar`'s declaration, not because nesting is irrelevant to the bound. Measured
+            // latent, not live: each of the eight current overriders resolves to exactly one file, so
+            // (a)'s gap has nothing to exploit today.
+            //
+            // ⚠️ Coupled to AppSourceFiles' obj/bin path-segment filter, and the two cannot be read in
+            // isolation. The degradation direction, stated first because it is the point: if the segment
+            // filter is ever called cosmetic and reverted, the failure mode is a FALSE RED, not a silent
+            // miss — the generated partial has no OnClosed signature, so the "none found" check three
+            // statements above would fire. Measured, by name, confirmed by reading each file: FIVE of
+            // the eight current overriders have a live WPF-generated partial declaring their class name
+            // under `obj/` — `obj/Debug/net10.0-windows/Overlays/BackstageWindow.g.cs`,
+            // `FirstRunGuideWindow.g.cs`, `GlassBackdropWindow.g.cs`, `QuickActionsGridWindow.g.cs`,
+            // `TaskSwitcherWindow.g.cs` — every one of the five containing ZERO `OnClosed` occurrences.
+            // Under the OLD `Contains("/obj/")` substring filter (a top-level `obj/…` relative path has
+            // no leading slash to match), those five were live `FirstOrDefault` candidates alongside the
+            // real source file for (a) above; the real file is reported to have won that race only by
+            // enumeration order, not by any rule that favours it. If the path-segment filter is ever
+            // called cosmetic and reverted, this attribution degrades with it — the two fixes are one
+            // fix, not two independent ones.
             var classDecl = Regex.Match(file.Text, $@"class\s+{Regex.Escape(type.Name)}\b");
             var nextClassDecl = Regex.Matches(file.Text, @"\bclass\s+\w+")
                 .Where(m => m.Index > classDecl.Index)
@@ -442,10 +502,12 @@ public class OverlayWindowLifetimeGuardTests
             var classUpperBound = nextClassDecl?.Index ?? file.Text.Length;
             if (signature.Index < classDecl.Index || signature.Index >= classUpperBound)
             {
-                violations.Add($"{type.Name} ({file.Relative}): the OnClosed signature found is not " +
-                                "inside " + type.Name + "'s own declaration, so this body cannot be " +
-                                "attributed to " + type.Name + " — split the file or scope the parse to " +
-                                "the class. This is NOT a missing base.OnClosed report.");
+                violations.Add($"{type.Name} ({file.Relative}): the OnClosed signature is not within " +
+                                type.Name + "'s bounds as this scan computes them. If " + type.Name +
+                                " declares a NESTED class above its OnClosed override, that nested " +
+                                "declaration lowers the upper bound — move the nested class below the " +
+                                "override. Otherwise the signature belongs to a different class: split " +
+                                "the file or scope the parse. This is NOT a missing base.OnClosed report.");
                 continue;
             }
 

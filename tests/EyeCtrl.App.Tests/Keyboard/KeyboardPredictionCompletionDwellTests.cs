@@ -566,13 +566,17 @@ public class KeyboardPredictionCompletionDwellTests
     /// <summary>
     /// Source pin, the KeyboardFitCapTests model: KeyboardCoordinator.LoadKeyboard is the only
     /// production caller of LoadLayout, so a dwell setting that never reaches its own slot is a
-    /// slider that does nothing. The call is read comment-free (<see cref="SourceScanner.StripComments"/>)
-    /// and whitespace-free, so neither a commented-out argument (its pair text still inside the
-    /// comment) nor a line-break reformat can fool the pin. Both slots are then checked as exact
-    /// <c>name:settings.Dwell.…</c> pairs: the two values are positional <c>int</c>s of the same
-    /// shape, so swapping the SETTINGS while keeping the names still compiles and is invisible to a
-    /// value-only check. The prediction slot must take the prediction setting, the completion slot
-    /// the completion setting.
+    /// slider that does nothing. The file is read comment-free (<see cref="SourceScanner.StripComments"/>)
+    /// and the body of <c>LoadKeyboard</c> whitespace-free, so neither a commented-out argument (its
+    /// pair text still inside the comment) nor a line-break reformat can fool the pin. Each slot is
+    /// then checked as an exact <c>name:settings.Dwell.…</c> pair together with the terminator that
+    /// ends that argument — the comma before the next argument for the prediction slot, the closing
+    /// parenthesis of the argument list for the completion slot — because an open substring also
+    /// accepts a suffix on the value (for example <c>/ 1000</c>), which compiles and silently turns
+    /// the setting off while the pair text stays intact. The two values are positional <c>int</c>s of
+    /// the same shape, so swapping the SETTINGS while keeping the names still compiles and is
+    /// invisible to a value-only check. The prediction slot must take the prediction setting, the
+    /// completion slot the completion setting.
     /// </summary>
     [Fact]
     public void TheProductionLoadKeyboard_PassesTheCompletionDwell()
@@ -586,15 +590,26 @@ public class KeyboardPredictionCompletionDwellTests
 
         var body = Regex.Replace(source[start..end], @"\s+", string.Empty);
         Check.WithCustomMessage(
-                "The comment-free, whitespace-free LoadKeyboard call does not contain "
-                + "'predictionDwellMs:settings.Dwell.KeyboardPredictionDwellMs': the prediction slot "
-                + "must take the prediction setting, not the completion one.")
-            .That(body).Contains("predictionDwellMs:settings.Dwell.KeyboardPredictionDwellMs");
+                "The comment-free, whitespace-free body of LoadKeyboard (from 'public void LoadKeyboard(' "
+                + "up to 'internal bool ReloadIfChanged(') does not contain "
+                + "'predictionDwellMs:settings.Dwell.KeyboardPredictionDwellMs,' — the prediction "
+                + "setting as the whole argument, with the comma that ends it. The terminator is "
+                + "required because the pair alone is also contained in a value carrying a suffix "
+                + "such as '/ 1000', which compiles and would switch the prediction dwell off. If a "
+                + "later change legitimately reorders the call so this argument ends differently, "
+                + "update the expected terminator; do not delete this check.")
+            .That(body).Contains("predictionDwellMs:settings.Dwell.KeyboardPredictionDwellMs,");
         Check.WithCustomMessage(
-                "The comment-free, whitespace-free LoadKeyboard call does not contain "
-                + "'completionDwellMs:settings.Dwell.KeyboardCompletionDwellMs': otherwise the Word "
-                + "Completion slider never reaches the prediction bar.")
-            .That(body).Contains("completionDwellMs:settings.Dwell.KeyboardCompletionDwellMs");
+                "The comment-free, whitespace-free body of LoadKeyboard (from 'public void LoadKeyboard(' "
+                + "up to 'internal bool ReloadIfChanged(') does not contain "
+                + "'completionDwellMs:settings.Dwell.KeyboardCompletionDwellMs)' — the completion "
+                + "setting as the whole argument, with the closing parenthesis of the argument list "
+                + "that ends it. The terminator is required because the pair alone is also contained "
+                + "in a value carrying a suffix such as '/ 1000', which compiles and would switch the "
+                + "Word Completion slider off. If a later change legitimately appends an argument "
+                + "after it, update the expected terminator to the comma that would then end the "
+                + "argument; do not delete this check.")
+            .That(body).Contains("completionDwellMs:settings.Dwell.KeyboardCompletionDwellMs)");
     }
 
     [StaFact]

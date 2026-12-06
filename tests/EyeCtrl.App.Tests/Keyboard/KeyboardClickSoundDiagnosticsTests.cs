@@ -29,6 +29,11 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         public bool Play() { Calls++; return result; }
     }
 
+    private sealed class ThrowingPlayer : IClickSoundPlayer
+    {
+        public bool Play() => throw new InvalidOperationException("boom");
+    }
+
     private sealed class ScriptedMeter(params float?[] peaks) : AudioSessionDiagnostics.IAudioMeterProbe
     {
         private readonly Queue<float?> _peaks = new(peaks);
@@ -379,6 +384,37 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         Check.WithCustomMessage(
                 "a show that never started the keep-alive inherited the previous show's failed "
                 + "state in its hide line (review-02 N2)")
+            .That(lines[^1]).Contains("keepalive=off kaopenms=0");
+    }
+
+    [Fact]
+    public void ALatchedPlayer_NextShowOnTheSameInstance_ReportsOff()
+    {
+        // N2's per-show reset, reached the way production can: the SAME service instance. Show 1
+        // starts the keep-alive (Failed) and its player latches to null on an unexpected managed
+        // failure; show 2 cannot click, so it never starts the keep-alive and must report off —
+        // the flag is reset at the show, not only at construction. Without the reset, show 2
+        // inherits show 1's failure and prints keepalive=failed for a show that tried nothing.
+        var keepAlive = new FakeKeepAlive
+        {
+            State = new(AudioSessionDiagnostics.KeepAliveStatus.Failed, 0),
+        };
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        var lines = new List<string>();
+        var svc = new KeyboardSoundService(
+            new KeyboardSettings(), "irrelevant.wav", _ => new ThrowingPlayer())
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+
+        svc.OnKeyboardShown();
+        svc.PlayKeyClick(); // throws inside → latched: _player = null
+        svc.OnKeyboardHidden();
+        Check.That(lines[^1]).Contains("keepalive=failed");
+
+        svc.OnKeyboardShown(); // gate false now (null player)
+        svc.OnKeyboardHidden();
+        Check.WithCustomMessage("a show that never started the keep-alive inherited the earlier show's flag")
             .That(lines[^1]).Contains("keepalive=off kaopenms=0");
     }
 

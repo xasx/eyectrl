@@ -192,6 +192,10 @@ public class ThemeShapeTests
             Check.That(theme.FontSizeSubtitle).IsEqualTo(18.0);
             Check.That(theme.FontSizeTitle).IsEqualTo(24.0);
             Check.That(theme.FontSizeDisplay).IsEqualTo(34.0);
+            // Ticket 10: the owner's chosen 20 DIP for the Backstage status pill. Deliberately off
+            // the ramp above (it is not compared against FontSizeBody or any ramp step), so a
+            // mutation of either the ramp or this token independently reds this assertion.
+            Check.That(theme.FontSizeStatusBadge).IsEqualTo(20.0);
             Check.That(theme.FontFamilyStandard).IsEqualTo("Segoe UI Variable Text, Segoe UI");
             Check.That(theme.FontWeightMedium).IsEqualTo(FontWeights.SemiBold);
             Check.That(theme.FontWeightStrong).IsEqualTo(FontWeights.Bold);

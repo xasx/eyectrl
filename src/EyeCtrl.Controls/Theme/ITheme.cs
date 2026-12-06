@@ -184,6 +184,12 @@ public interface ITheme
     double FontSizeTitle { get; }
     /// <summary>The largest step: splash and window titles.</summary>
     double FontSizeDisplay { get; }
+    /// <summary>
+    /// The Backstage status pill (Ticket 10, owner's pick). Deliberately off the
+    /// Body/BodyLarge/Subtitle/Title/Display ramp: the owner asked for bigger status badges, not
+    /// bigger body text everywhere, so this does not alias <see cref="FontSizeBody"/>.
+    /// </summary>
+    double FontSizeStatusBadge { get; }
 
     // ── Derived (implemented by ThemeBase; see §6.2 and §6.6) ───────────────
     /// <summary><see cref="FontFamilyStandard"/> as a cached WPF object.</summary>

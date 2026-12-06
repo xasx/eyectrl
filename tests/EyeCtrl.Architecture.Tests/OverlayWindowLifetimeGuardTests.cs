@@ -10,21 +10,24 @@ using EyeCtrl.App.Services;
 /// (<c>cursorCircle is not IOverlayWindowLifetime { IsClosed: true }</c>,
 /// <c>BackstageUiCoordinator.cs:607</c>): WPF refuses <c>Show</c>/<c>Hide</c>/visibility writes on a
 /// closed window, and the exit teardown can close the overlays before a coordinator's unwind tries to
-/// restore one. D7 is about to copy the same pattern to six more <c>SettingsUiCoordinator</c> sites
-/// and one in <c>ScrollModeController</c>, so this protects the PATTERN, not just the one call site.
+/// restore one. Roadmap ticket D7 has since copied the same pattern to the six
+/// <c>SettingsUiCoordinator</c> restore sites — funnelled through one helper — and to
+/// <c>ScrollModeController</c>, so this protects the PATTERN, not just the one call site.
 /// <para>
 /// <b>Deliberately, this file never scans for the guard's call SHAPE</b> — not the negated pattern match
-/// T08 used, not any other idiom. Roadmap ticket D7 — UNMERGED in this tree at time of writing; do not
-/// go hunting for its method names here — plans a different shape from T08's: an early return,
-/// <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;</c>, in
-/// <c>SettingsUiCoordinator</c>, plus an inline guard in <c>ScrollModeController</c> — the inverse of
-/// T08's negated condition. <c>SettingsUiCoordinator.RestoreCursorRing</c> does not exist in this tree;
-/// today both coordinators, and others besides, call <c>OverlayManager.CursorCircle.Show()</c>
-/// UNGUARDED (see the call-site census in the "capability vs. usage" item below — a plain grep for
-/// that member access undercounts, which is the census's own point). Every assertion below examines
+/// T08 used, not any other idiom. <b>D7 has landed, and it vindicated that choice by landing TWO
+/// shapes:</b> an early return, <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true })
+/// return;</c>, inside <c>SettingsUiCoordinator.RestoreCursorRing</c> — the inverse of T08's condition —
+/// and an inline negated guard in <c>ScrollModeController</c> that is identical to T08's. A file that
+/// scanned for "the" shape would have had to be edited twice to stay true, and would have been wrong
+/// about one of them in between. Three ring re-show sites remain UNGUARDED by lifetime and belong to
+/// roadmap ticket D11 (see the call-site census in the "capability vs. usage" item below — and note
+/// that a plain grep for <c>CursorCircle.Show()</c> now finds NOTHING AT ALL in <c>src/</c>, because
+/// every remaining site reaches the ring through a local alias first; that is the census's own point,
+/// in its strongest form). Every assertion below examines
 /// only whether the CAPABILITY exists and is reachable (the type implements the interface; the field carries it
 /// unwrapped; <c>IsClosed</c> actually flips), never how a specific call site spells the check — so
-/// whichever shape D7 eventually lands with needs no change here, and neither would a third, future
+/// D7's two shapes needed no change here, and neither would a third, future
 /// shape.
 /// </para>
 /// <para>
@@ -135,19 +138,23 @@ using EyeCtrl.App.Services;
 /// that aliases <c>OverlayManager.CursorCircle</c> to a local first — <c>var cursorCircle = ...;</c>,
 /// then <c>cursorCircle.Show();</c> lines or even methods later — never shows up under that string.
 /// That is why the census below was built from every <c>.Show()</c> call on a <c>CursorCircle</c>-typed
-/// reference, direct or aliased, not from a grep for the member-access text. In this tree there is
-/// exactly ONE guarded call site (<c>BackstageUiCoordinator.cs:607/:613</c>) and TEN more that are
-/// unguarded by lifetime (guarded only by a view-model/modal flag, or not guarded at all):
-/// <c>SettingsUiCoordinator.cs:183, :292, :317, :340, :708, :815</c>,
-/// <c>ScrollModeController.cs:289</c>, <c>OverlayVmBindingCoordinator.cs:194</c>, and — found only by
-/// tracing the local alias, not by grepping the member name —
-/// <c>OverlayMessageCoordinator.cs:322</c> and <c>:332</c>. Two more exist outside this count:
-/// <c>App.xaml.cs:1092</c> is an unconditional startup show, and <c>ProbeHost.cs:80</c> belongs to a
-/// different ticket's scope. Roadmap ticket D7 — unmerged here — would guard the six
-/// <c>SettingsUiCoordinator</c> sites through one helper, but even on D7's own branch the three sites
-/// this file's own alias-tracing found (<c>OverlayMessageCoordinator.cs:322, :332</c> and
-/// <c>OverlayVmBindingCoordinator.cs:194</c>) are STILL unguarded — so "D7 would guard them" is false
-/// of those three specifically. Any of the ten, or one not yet written, could call
+/// reference, direct or aliased, not from a grep for the member-access text. <b>Re-derived after D7
+/// merged, measured at commit <c>150b73b4</c> — re-derive before trusting these line numbers, and
+/// locate each site by its content, not by the number it had here.</b> There are now THREE
+/// lifetime-guarded <c>Show()</c> calls: <c>BackstageUiCoordinator.cs:607/:613</c>,
+/// <c>ScrollModeController.cs:295/:296</c>, and <c>SettingsUiCoordinator.cs:821/:822</c> — the last
+/// inside <c>RestoreCursorRing</c> (<c>:817</c>), the single helper that D7 funnelled all six Settings
+/// restore paths through (<c>:193, :302, :327, :350, :718, :844</c>), so one guard now covers six
+/// sites. THREE remain unguarded by lifetime, carrying only a view-model/modal flag:
+/// <c>OverlayMessageCoordinator.cs:322</c> and <c>:332</c> (alias taken at <c>:292</c>, gated on
+/// <c>CursorVM.IsVisible &amp;&amp; RingMayReshow</c>) and <c>OverlayVmBindingCoordinator.cs:194</c>
+/// (alias at <c>:176</c>, gated on <c>CursorVM.IsVisible &amp;&amp; !SettingsOpen &amp;&amp;
+/// !ProbeOpen &amp;&amp; RingMayReshow</c> — every term about modal state, none about the window).
+/// <b>All three are reachable only through a local alias, which is why D7's sweep, three coordinators
+/// and a member-name grep all missed them</b>; they are roadmap ticket D11's, with one shared guarded
+/// helper for every ring re-show plus an alias-following census ratchet. Two more sites sit outside
+/// this count: <c>App.xaml.cs:1092</c> is an unconditional startup show, and <c>ProbeHost.cs:80</c>
+/// belongs to a different ticket's scope. Any of the three, or one not yet written, could call
 /// <c>Show()</c>/<c>Hide()</c> on an already-closed overlay with every assertion here, and the whole
 /// suite, green: nothing in this file inspects call sites. That is a real, open limit, not something a
 /// ratchet in this file can close without a different kind of test (a call-graph or usage scan); it has
@@ -192,8 +199,9 @@ public class OverlayWindowLifetimeGuardTests
 {
     /// <summary>
     /// The guarded set, in one place: an interface paired with the name of ONE concrete type known to
-    /// implement it today, used purely as the anti-vacuity anchor (not an exhaustive list). D7 extends
-    /// coverage by adding a line here, not by copying this test.
+    /// implement it today, used purely as the anti-vacuity anchor (not an exhaustive list). Extending
+    /// coverage means adding a line here, not copying this test. (D7 needed no line: it guarded call
+    /// sites on types this list already anchors, rather than introducing a newly guarded capability.)
     /// </summary>
     private sealed record GuardedOverlay(Type Interface, string AnchorImplementorName);
 

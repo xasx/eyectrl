@@ -1002,8 +1002,8 @@ public class SettingsService
         return true;
     }
 
-    // Toolbar summon/hide clamp (D5 fixup-01), modelled on ClampKeyboardDwellFloor above. The three
-    // NEW dwell properties are [ObservableProperty] setters with range guards; a file holding one
+    // Toolbar summon/hide clamp (D5 fixup-01, D5b), modelled on ClampKeyboardDwellFloor above. These
+    // dwell properties are [ObservableProperty] setters with range guards; a file holding one
     // outside its range (hand-edited, or a slider range changed later) makes the setter throw
     // during deserialisation and costs the value (or, before #153, the whole file). Clamping the
     // raw node keeps the owner's intent (the nearest legal value) and every sibling value. A
@@ -1014,12 +1014,14 @@ public class SettingsService
         ("toolbarAutoHideMs", 2000, 30000),
         ("toolbarSummonDwellMs", 200, 1500),
         ("toolbarSummonDepthPx", 20, 200),
+        ("toolbarSummonSideMarginPx", 0, 4000),
+        ("toolbarSummonSideDepthPx", 20, 200),
     ];
 
     private static string ClampToolbarSummonSettings(string json)
     {
         // Cheap reject: the common already-legal file never mentions a key out of range, but the
-        // check is on the key names, so a file with none of the three returns here.
+        // check is on the key names, so a file with none of them returns here.
         if (!ToolbarSummonKeys.Any(k => json.Contains($"\"{k.Key}\"", StringComparison.Ordinal)))
             return json;
 

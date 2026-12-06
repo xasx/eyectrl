@@ -139,6 +139,16 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
     /// via EventCoordinator's forwarder (r1 F15) after Initialize.</summary>
     public void SetSplashHandle(SplashThreadHandle? handle) => _splashHandle = handle;
 
+    /// <summary>
+    /// Test seam for the guide window's construction, the same shape as
+    /// <c>BackstageUiCoordinator.CreateWindowForTest</c>. The guide's raise shows a REAL
+    /// fullscreen window, and the owner controls the PC by eye-tracking: a headless test must be
+    /// able to run the real raise/restore path on a window <c>InvisibleTestWindow.Prepare</c> has
+    /// made invisible BEFORE it is shown. Production leaves this null and constructs the real
+    /// window.
+    /// </summary>
+    internal Func<FirstRunGuideViewModel, FirstRunGuideWindow>? CreateGuideWindowForTest { get; set; }
+
     private void StartFirstRunGuide()
     {
         var context = Context!;
@@ -180,7 +190,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
         _toolbar.SetGuideHold(false);
         _toolbar.ForceShow();                          // r3 F9: floating/mouse users get the toolbar back
         if (context.CursorVM.IsVisible && !_modal.SettingsOpen && !_modal.ProbeOpen)
-            context.OverlayManager.CursorCircle.Show();           // r3 F9: the ring comes back
+            RestoreCursorRing();                       // r3 F9: the ring comes back
         Log.Information("First-run guide: closed (step=raise-failed, completed=false)");
         _guideFlow = null;                             // BEFORE window.Close: no re-entry (r3 F9)
         (_guideVm as IDisposable)?.Dispose();
@@ -206,7 +216,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
         _guideVm = new FirstRunGuideViewModel(context.Messenger,
             dwellCooldownMs: settings.Dwell.DwellCooldownMs,       // a COOLDOWN, not a dwell time (r1 F23)
             settings, sink: null, dwellRegistry: null);
-        _guideWindow = new FirstRunGuideWindow(_guideVm);
+        _guideWindow = CreateGuideWindowForTest?.Invoke(_guideVm) ?? new FirstRunGuideWindow(_guideVm);
         _guideSurface = new GuideSurface(_guideWindow, _guideVm, this);
 
         _guideFlow = new FirstRunGuideFlow(settings, trackerPresent: tracker,
@@ -289,7 +299,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
                 _modal.GuideRingWanted = true;             // the ring is wanted on this step (S3-4)
                 _toolbar.ResetToolbarForGuideTask();       // hold released + controller Hidden
                 if (context.CursorVM.IsVisible)
-                    context.OverlayManager.CursorCircle.Show();       // SHOW (RaiseToTop alone can't)
+                    RestoreCursorRing();                   // SHOW (RaiseToTop alone can't)
                 context.OverlayManager.Toolbar.RaiseToTop();          // Guide < Toolbar
                 context.OverlayManager.PauseIndicator.RaiseToTop();   // < PauseIndicator
                 context.OverlayManager.CursorCircle.RaiseToTop();     // < ring
@@ -314,7 +324,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
                 context.OverlayManager.Toolbar.RaiseToTop();
                 context.OverlayManager.PauseIndicator.RaiseToTop();
                 if (context.CursorVM.IsVisible)
-                    context.OverlayManager.CursorCircle.Show();       // show + raise (r3 F8)
+                    RestoreCursorRing();                   // show + raise (r3 F8)
                 context.OverlayManager.CursorCircle.RaiseToTop();
                 _guideWindow?.ShowCardContent(
                     StringTable.Current.T("guide.toolbar.title"),
@@ -337,7 +347,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
             _toolbar.SetGuideHold(false);
             _toolbar.ForceShow();                          // ForceShow + ResetToVisible — every mode (r4 F5)
             if (context.CursorVM.IsVisible && !_modal.SettingsOpen && !_modal.ProbeOpen)
-                context.OverlayManager.CursorCircle.Show();           // ring restore (spec §5)
+                RestoreCursorRing();                       // ring restore (spec §5)
             Log.Information("First-run guide: closed (step={Step}, completed={Completed})",
                 _guideFlow?.LastStepId ?? "done", reason == GuideExitReason.Finished);
             (_guideVm as IDisposable)?.Dispose();
@@ -705,7 +715,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
             _toolbar.SetAutoHideSuspended("settings", false);
             _quickActions.SetSummonSuspended("settings", false);
             if (context.CursorVM.IsVisible)
-                context.OverlayManager.CursorCircle.Show();
+                RestoreCursorRing();
             throw;
         }
     }
@@ -793,6 +803,25 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
     internal static bool ShouldRefreshPredictionBar(bool reloaded, bool keyboardVisible) =>
         !reloaded && keyboardVisible;
 
+    /// <summary>
+    /// The one restore path for the cursor ring from a LIFETIME path: shows it unless its WINDOW
+    /// has already closed. Every caller below runs from a Closed handler, the guide's deferred
+    /// Restore/unwind, or the guide's posted step handlers — and the exit teardown closes every
+    /// overlay BEFORE those run. <c>CursorVM.IsVisible</c> tracks the view model, not the window, so
+    /// it is still true while the ring window is gone; <c>Show()</c> on a closed window throws
+    /// <see cref="InvalidOperationException"/>, which the dispatcher handler deliberately does not
+    /// mark handled. That is Backstage's 2026-11-30 crash (T08), and Settings/the guide have the
+    /// same latent shape. The guard NAMES the window state; it never swallows the exception. A
+    /// seam fake without the lifetime capability is treated as a live window, exactly as in T08.
+    /// </summary>
+    private void RestoreCursorRing()
+    {
+        var cursorCircle = Context?.OverlayManager?.CursorCircle;
+        if (cursorCircle is null) return;
+        if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;
+        cursorCircle.Show();
+    }
+
     /// <summary>Settings' close path, `internal` so the W2/W3 probe tests can drive the real
     /// handler (review 03 F1: it is otherwise reachable only through a real SettingsWindow).</summary>
     internal void OnSettingsWindowClosed(object? sender, EventArgs e)
@@ -812,7 +841,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
         // posts (CloseSettingsMessage is deferred) lands AFTER Backstage has hidden the ring, so
         // without this term closing Settings would repaint the ring over the fullscreen menu.
         if (Context.CursorVM.IsVisible && !_modal.ProbeOpen && !_modal.BackstageOpen)
-            Context.OverlayManager.CursorCircle.Show();
+            RestoreCursorRing();
     }
 
     protected override void OnDispose()

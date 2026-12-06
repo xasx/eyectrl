@@ -273,9 +273,13 @@ internal sealed class ToolbarLifecycleCoordinator : CoordinatorBase
         _autoHide?.ResetToVisible();
     }
 
-    /// <summary>Live-applies the owner's auto-hide delay, summon dwell and summon depth (D5).</summary>
-    public void UpdateTimings(Core.Settings.DwellSettings dwell) =>
+    /// <summary>Live-applies the owner's auto-hide delay, summon dwell and summon depth (D5), and the
+    /// side margin and side depth (D5b).</summary>
+    public void UpdateTimings(Core.Settings.DwellSettings dwell)
+    {
         _autoHide?.UpdateTimings(dwell.ToolbarAutoHideMs, dwell.ToolbarSummonDwellMs, dwell.ToolbarSummonDepthPx);
+        _autoHide?.UpdateSideSummon(dwell.ToolbarSummonSideMarginPx, dwell.ToolbarSummonSideDepthPx);
+    }
 
     public void UpdateEnabled(bool enabled) => _autoHide?.UpdateEnabled(enabled);
     public void UpdateEdge(string edge) => _autoHide?.UpdateEdge(edge);
@@ -382,7 +386,9 @@ internal sealed class ToolbarLifecycleCoordinator : CoordinatorBase
             // no calibration is loaded, which makes this a no-op until one is. Deliberately NOT
             // passed to QuickActionsSummonController below: its IsPastEdge test is purely off-screen,
             // where the transform extrapolates outside the domain it was fit to.
-            toScreen: p => Context.CalibrationService.CurrentTransform?.Apply(p) ?? p);
+            toScreen: p => Context.CalibrationService.CurrentTransform?.Apply(p) ?? p,
+            sideMarginPx: Context.Settings.Dwell.ToolbarSummonSideMarginPx,
+            sideDepthPx: Context.Settings.Dwell.ToolbarSummonSideDepthPx);
 
         var vis = new ToolbarVisibilityAdapter(Context.OverlayManager, Context.Dispatcher, Context.ToolbarVM);
         controller.Attach(vis);
@@ -393,13 +399,15 @@ internal sealed class ToolbarLifecycleCoordinator : CoordinatorBase
         vis.VisibilityChanged += visible => ToolbarVisibilityChanged?.Invoke(visible);
 
         Log.Information(
-            "Toolbar auto-hide wired: edge={Edge} enabled={Enabled} rect={Rect} screen={W}x{H} hideMs={HideMs} summonMs={SummonMs} margin={Margin}",
+            "Toolbar auto-hide wired: edge={Edge} enabled={Enabled} rect={Rect} screen={W}x{H} hideMs={HideMs} summonMs={SummonMs} margin={Margin} sideMargin={SideMargin} sideDepth={SideDepth}",
             s.DockedEdge, enabled, toolbarRect,
             System.Windows.SystemParameters.PrimaryScreenWidth * DpiHelper.ScaleX,
             System.Windows.SystemParameters.PrimaryScreenHeight * DpiHelper.ScaleY,
             Context.Settings.Dwell.ToolbarAutoHideMs,
             Context.Settings.Dwell.ToolbarSummonDwellMs,
-            Context.Settings.Dwell.ToolbarSummonDepthPx);
+            Context.Settings.Dwell.ToolbarSummonDepthPx,
+            Context.Settings.Dwell.ToolbarSummonSideMarginPx,
+            Context.Settings.Dwell.ToolbarSummonSideDepthPx);
 
         _autoHide = controller;
         _visibility = vis;

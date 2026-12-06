@@ -127,6 +127,25 @@ public partial class DwellSettings : ObservableObject, IValidatable
     /// </summary>
     [ObservableProperty] private int _toolbarSummonDepthPx = 50;
 
+    /// <summary>
+    /// How far, in physical pixels, the toolbar's own span reaches past each end of its rectangle
+    /// along the docked edge (D5b). A summon run that starts inside that span uses
+    /// <see cref="ToolbarSummonDepthPx"/>; one that starts beside it uses
+    /// <see cref="ToolbarSummonSideDepthPx"/>. Valid range: 0–4000. A new property, so an existing
+    /// file picks up the default from the initializer. No Settings row.
+    /// </summary>
+    [ObservableProperty] private int _toolbarSummonSideMarginPx = 300;
+
+    /// <summary>
+    /// How far, in physical pixels, the gaze must reach past the docked edge before a summon run
+    /// starts BESIDE the toolbar's span (D5b): the tracker reads the screen's top row, where the
+    /// browser tabs are, 25–45 px above the screen. A value at or below
+    /// <see cref="ToolbarSummonDepthPx"/> makes the sides behave like the span. Ignored while
+    /// paused. Valid range: 20–200. A new property, so an existing file picks up the default from
+    /// the initializer. No Settings row.
+    /// </summary>
+    [ObservableProperty] private int _toolbarSummonSideDepthPx = 100;
+
     partial void OnToolbarAutoHideMsChanging(int value)
     {
         if (value < 2000 || value > 30000)
@@ -146,6 +165,20 @@ public partial class DwellSettings : ObservableObject, IValidatable
         if (value < 20 || value > 200)
             throw new ArgumentOutOfRangeException(
                 nameof(value), value, $"{nameof(ToolbarSummonDepthPx)} must be between 20 and 200");
+    }
+
+    partial void OnToolbarSummonSideMarginPxChanging(int value)
+    {
+        if (value < 0 || value > 4000)
+            throw new ArgumentOutOfRangeException(
+                nameof(value), value, $"{nameof(ToolbarSummonSideMarginPx)} must be between 0 and 4000");
+    }
+
+    partial void OnToolbarSummonSideDepthPxChanging(int value)
+    {
+        if (value < 20 || value > 200)
+            throw new ArgumentOutOfRangeException(
+                nameof(value), value, $"{nameof(ToolbarSummonSideDepthPx)} must be between 20 and 200");
     }
 
     partial void OnOfferShowAfterMsChanging(int value)
@@ -390,6 +423,8 @@ public partial class DwellSettings : ObservableObject, IValidatable
             ValidationHelper.ValidateRange(ToolbarAutoHideMs, 2000, 30000, nameof(ToolbarAutoHideMs)),
             ValidationHelper.ValidateRange(ToolbarSummonDwellMs, 200, 1500, nameof(ToolbarSummonDwellMs)),
             ValidationHelper.ValidateRange(ToolbarSummonDepthPx, 20, 200, nameof(ToolbarSummonDepthPx)),
+            ValidationHelper.ValidateRange(ToolbarSummonSideMarginPx, 0, 4000, nameof(ToolbarSummonSideMarginPx)),
+            ValidationHelper.ValidateRange(ToolbarSummonSideDepthPx, 20, 200, nameof(ToolbarSummonSideDepthPx)),
             RestartNoticeDwellMs == 0 || RestartNoticeDwellMs is >= 200 and <= 3000
                 ? null
                 : $"{nameof(RestartNoticeDwellMs)} must be 0 or between 200 and 3000, but was {RestartNoticeDwellMs}",

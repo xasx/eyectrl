@@ -604,13 +604,12 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         // down on the owner's 2026-11-30 restart. The condition names the window state; the ring
         // is left alone because there is nothing legal left to restore.
         var cursorCircle = context.OverlayManager.CursorCircle;
-        if (cursorCircle is not IOverlayWindowLifetime { IsClosed: true }
-            && context.CursorVM.IsVisible
+        if (context.CursorVM.IsVisible
             && !_modal.SettingsOpen
             && !_modal.ProbeOpen
             && !_modal.GuideOpen)
         {
-            cursorCircle.Show();
+            cursorCircle.ShowIfOpen();
         }
     }
 

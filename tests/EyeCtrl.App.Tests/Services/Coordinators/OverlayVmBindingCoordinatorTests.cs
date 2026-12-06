@@ -313,6 +313,35 @@ public class OverlayVmBindingCoordinatorTests
     }
 
     [Fact]
+    public void CursorResume_OnAnAlreadyClosedRingWindow_DoesNotShow()
+    {
+        // D11: OverlayVmBindingCoordinator.cs:194 was one of the three sites D7 left unguarded —
+        // the same resume-from-Paused flip above, but the exit teardown has already closed the
+        // ring window by the time this fires (Backstage's 2026-11-30 crash, T08). Mutation: revert
+        // the ShowIfOpen call back to a bare cursorCircle.Show() → ShowCalls goes non-zero, red.
+        var cursorCircle = new RecordingCursorCircle();
+        var messenger = new WeakReferenceMessenger();
+        var cursorVm = new CursorCircleViewModel(new EyeCtrlSettings(), messenger);
+        var ctx = TestFakes.MakeContext(new TestFakes.FakeInputSimulator()) with
+        {
+            CursorVM = cursorVm,
+            Messenger = messenger,
+            OverlayManager = TestFakes.MakeOverlayManager(cursorCircle: cursorCircle),
+        };
+        var coordinator = NewCoordinator();
+        SetContext(coordinator, ctx);
+
+        messenger.Send(new StateChangedMessage(InteractionState.Paused));
+        InvokeCursorHandler(coordinator, nameof(CursorCircleViewModel.IsVisible));
+        Check.That(cursorCircle.HideCalls).IsEqualTo(1);
+
+        cursorCircle.IsClosed = true;
+        messenger.Send(new StateChangedMessage(InteractionState.FreeLook));
+        InvokeCursorHandler(coordinator, nameof(CursorCircleViewModel.IsVisible));
+        Check.That(cursorCircle.ShowCalls).IsEqualTo(0);
+    }
+
+    [Fact]
     public void CursorPinAndGlide_AreForwardedToTheRing_AsOneMoveCall()
     {
         var cursorCircle = new RecordingCursorCircle();
@@ -512,10 +541,15 @@ public class OverlayVmBindingCoordinatorTests
 
     /// <summary>Private nested fake (repo convention: no mocking library): records the pins, moves,
     /// and the show/hide forwarding (the paused ring's whole mechanism).</summary>
-    private sealed class RecordingCursorCircle : ICursorCircleOverlay
+    /// <summary>D11: also carries <see cref="IOverlayWindowLifetime.IsClosed"/>, settable from the
+    /// test, so the Closed/unwind-path guard (<c>CursorRingRestore.ShowIfOpen</c>) that
+    /// <c>OnCursorVMPropertyChanged</c>'s IsVisible case now goes through can be driven without a
+    /// real window. Defaults false, so every pre-D11 test above is unaffected.</summary>
+    private sealed class RecordingCursorCircle : ICursorCircleOverlay, IOverlayWindowLifetime
     {
         public int ShowCalls { get; private set; }
         public int HideCalls { get; private set; }
+        public bool IsClosed { get; set; }
         public List<bool> PinnedCalls { get; } = new();
         public List<(PhysicalPoint Target, bool Glide)> MoveCalls { get; } = new();
 

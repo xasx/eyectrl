@@ -10,21 +10,24 @@ using EyeCtrl.App.Services;
 /// (<c>cursorCircle is not IOverlayWindowLifetime { IsClosed: true }</c>,
 /// <c>BackstageUiCoordinator.cs:607</c>): WPF refuses <c>Show</c>/<c>Hide</c>/visibility writes on a
 /// closed window, and the exit teardown can close the overlays before a coordinator's unwind tries to
-/// restore one. D7 is about to copy the same pattern to six more <c>SettingsUiCoordinator</c> sites
-/// and one in <c>ScrollModeController</c>, so this protects the PATTERN, not just the one call site.
+/// restore one. Roadmap ticket D7 has since copied the same pattern to the six
+/// <c>SettingsUiCoordinator</c> restore sites — funnelled through one helper — and to
+/// <c>ScrollModeController</c>, so this protects the PATTERN, not just the one call site.
 /// <para>
 /// <b>Deliberately, this file never scans for the guard's call SHAPE</b> — not the negated pattern match
-/// T08 used, not any other idiom. Roadmap ticket D7 — UNMERGED in this tree at time of writing; do not
-/// go hunting for its method names here — plans a different shape from T08's: an early return,
-/// <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;</c>, in
-/// <c>SettingsUiCoordinator</c>, plus an inline guard in <c>ScrollModeController</c> — the inverse of
-/// T08's negated condition. <c>SettingsUiCoordinator.RestoreCursorRing</c> does not exist in this tree;
-/// today both coordinators, and others besides, call <c>OverlayManager.CursorCircle.Show()</c>
-/// UNGUARDED (see the call-site census in the "capability vs. usage" item below — a plain grep for
-/// that member access undercounts, which is the census's own point). Every assertion below examines
+/// T08 used, not any other idiom. <b>D7 has landed, and it vindicated that choice by landing TWO
+/// shapes:</b> an early return, <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true })
+/// return;</c>, inside <c>SettingsUiCoordinator.RestoreCursorRing</c> — the inverse of T08's condition —
+/// and an inline negated guard in <c>ScrollModeController</c> that is identical to T08's. A file that
+/// scanned for "the" shape would have had to be edited twice to stay true, and would have been wrong
+/// about one of them in between. Three ring re-show sites remain UNGUARDED by lifetime and belong to
+/// roadmap ticket D11 (see the call-site census in the "capability vs. usage" item below — and note
+/// that a plain grep for <c>CursorCircle.Show()</c> now finds NOTHING AT ALL in <c>src/</c>, because
+/// every remaining site reaches the ring through a local alias first; that is the census's own point,
+/// in its strongest form). Every assertion below examines
 /// only whether the CAPABILITY exists and is reachable (the type implements the interface; the field carries it
 /// unwrapped; <c>IsClosed</c> actually flips), never how a specific call site spells the check — so
-/// whichever shape D7 eventually lands with needs no change here, and neither would a third, future
+/// D7's two shapes needed no change here, and neither would a third, future
 /// shape.
 /// </para>
 /// <para>
@@ -91,9 +94,10 @@ using EyeCtrl.App.Services;
 /// single-assertion test (reviewer's M2). Scanning test assemblies would redden that intentional
 /// omission; the next person would then "fix" the fake, which would silently destroy the M2 mutation
 /// separation on the very crash-fix test this whole guard exists for. Confirmed directly: a full,
-/// unmutated suite run shows no RED anywhere that constructs <c>FakeCursorCircleOverlay</c> (see the
-/// epic artifact at <c>artifacts/tickets/08b-overlay-lifetime-ratchet</c>, not an untracked worktree
-/// file) — the scope is not just declared here, it was checked to actually hold.
+/// unmutated suite run shows no RED anywhere that constructs <c>FakeCursorCircleOverlay</c> — recorded
+/// in the Backstage epic's ticket 08b evidence, against the tree merged by PR #414. ⛔ That record
+/// lives OUTSIDE this repository: nothing under an <c>artifacts/</c> path is tracked here, so do not
+/// look for one in a checkout. The scope is not just declared here, it was checked to actually hold.
 /// </para>
 /// <para>
 /// <b>Deliberately excluded from the guarded set</b> (<see cref="GuardedOverlays"/>), both declared in
@@ -132,22 +136,88 @@ using EyeCtrl.App.Services;
 /// </description></item>
 /// <item><description><b>This file proves the CAPABILITY exists and is reachable — it does not prove any
 /// restore site actually USES it.</b> A plain <c>CursorCircle.Show()</c> grep UNDERCOUNTS: a call site
-/// that aliases <c>OverlayManager.CursorCircle</c> to a local first — <c>var cursorCircle = ...;</c>,
-/// then <c>cursorCircle.Show();</c> lines or even methods later — never shows up under that string.
-/// That is why the census below was built from every <c>.Show()</c> call on a <c>CursorCircle</c>-typed
-/// reference, direct or aliased, not from a grep for the member-access text. In this tree there is
-/// exactly ONE guarded call site (<c>BackstageUiCoordinator.cs:607/:613</c>) and TEN more that are
-/// unguarded by lifetime (guarded only by a view-model/modal flag, or not guarded at all):
-/// <c>SettingsUiCoordinator.cs:183, :292, :317, :340, :708, :815</c>,
-/// <c>ScrollModeController.cs:289</c>, <c>OverlayVmBindingCoordinator.cs:194</c>, and — found only by
-/// tracing the local alias, not by grepping the member name —
-/// <c>OverlayMessageCoordinator.cs:322</c> and <c>:332</c>. Two more exist outside this count:
-/// <c>App.xaml.cs:1092</c> is an unconditional startup show, and <c>ProbeHost.cs:80</c> belongs to a
-/// different ticket's scope. Roadmap ticket D7 — unmerged here — would guard the six
-/// <c>SettingsUiCoordinator</c> sites through one helper, but even on D7's own branch the three sites
-/// this file's own alias-tracing found (<c>OverlayMessageCoordinator.cs:322, :332</c> and
-/// <c>OverlayVmBindingCoordinator.cs:194</c>) are STILL unguarded — so "D7 would guard them" is false
-/// of those three specifically. Any of the ten, or one not yet written, could call
+/// that aliases <c>OverlayManager.CursorCircle</c> — to a local, <c>var cursorCircle = ...;</c> then
+/// <c>cursorCircle.Show();</c> lines or even methods later, <b>or to a FIELD injected through the
+/// constructor</b>, as <c>ProbeHost</c> does — never shows up under that string.
+/// That is why the census below was built from every <c>.Show()</c> call on a
+/// <c>CursorCircle</c>-typed reference — direct, local-aliased or field-aliased — not from a grep for
+/// the member-access text. <b>The reproducible search space, measured at <c>150b73b4</c>: every
+/// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such CALLS — six on locals (<b>five
+/// distinct</b>: <c>OverlayMessageCoordinator.cs:292</c>'s one alias serves both <c>:322</c> and
+/// <c>:332</c>), one on a METHOD PARAMETER (<c>App.xaml.cs:1087</c>) and one on the field
+/// <c>_cursorCircle</c>.</b> ⚠️ <b>Those are call counts, not reference counts</b> — the two differ
+/// exactly where one alias feeds two calls, and conflating them is the mistake the paragraph below
+/// warns about.
+/// <para>
+/// ⛔ <b>THE METHOD IS CALL-SITE-FIRST — and NO textual scan is complete, so this one NAMES ITS BLIND
+/// SPOT instead of claiming to have none.</b> ▶ <b>Enumerate every <c>\bShow\s*\(</c> in <c>src/</c>
+/// and classify each receiver by type, counting a BARE call as a call on <c>this</c></b> — there are
+/// <b>26</b> live implicit-<c>this</c> <c>Show()</c> calls in <c>src/</c>, so the narrower
+/// <c>.Show(</c> pattern silently drops a whole population. (None is a ring show:
+/// <c>CursorCircleWindow.xaml.cs</c> contains the string <c>Show</c> <b>zero</b> times — it inherits
+/// <c>Show()</c> and never self-calls it — which is why the EIGHT above is unaffected.) ⚠️ <b>That is
+/// the MOST complete text scan, not a complete one: its known blind spot is the METHOD GROUP</b>, a
+/// reference passed without parentheses, which no <c>Show(</c> pattern can match. The live example is
+/// two lines apart in the very file D7 edited — <c>SettingsUiCoordinator.cs:273</c> declares a local
+/// <c>void Show()</c>, <c>:372</c> calls it bare, and <c>:371</c> passes it as a method group
+/// (<c>splash.WhenExited(Show)</c>). ⛔ <b>And this codebase shows the ring exactly that way:</b>
+/// <c>RestoreStep(_host.ShowRingIfVisible, "show the ring")</c> (<c>SubPixelProbeCoordinator.cs:1161</c>).
+/// <b>Only a type-aware find-references (Roslyn or an IDE) closes that gap.</b> A <c>CursorCircle</c>
+/// member grep is a further cross-check, bounding the alias set from above.
+/// </para>
+/// <para>
+/// 💡 <b>FOUR formulations of this census's method have been written and all FOUR had a gap</b>, found
+/// across four revisions by TWO readers — three of them by the same reviewer re-deriving after each
+/// fix, which is a stronger argument for the practice than four independent discoveries would be:
+/// "aliased to a local" missed the FIELD;
+/// "local or field" missed the METHOD PARAMETER; "scan for the TYPE" misses EVERY LOCAL (all eight
+/// <c>cursorCircle</c> locals are <c>var</c>-declared, so the type name never appears at their
+/// declaration — a type grep returns only parameters, fields, properties and doc comments, and not one
+/// alias); and "enumerate every <c>.Show(</c>, the only scan that cannot undercount" was a FALSE
+/// ABSOLUTE that missed bare calls and method groups. ▶ <b>The lesson is not a fifth rule: it is that a
+/// method sentence should state its gap rather than claim completeness</b> — a claim of completeness is
+/// the one form a fifth iteration can falsify, and this file exists to hold no false claims.
+/// </para>
+/// <para>
+/// 📌 One reference a reader will meet and should not mistake for an oversight:
+/// <c>BlockedInputCoordinator.cs:28</c>, a second constructor-injected <see cref="ICursorCircleOverlay"/>
+/// field (parameter <c>:49</c>, constructed at <c>App.xaml.cs:438</c> with the ring passed at
+/// <c>:442</c>). It calls only <c>SetBlocked</c> (<c>:103</c>, <c>:177</c>) and never <c>.Show()</c>,
+/// so it is correctly absent from a <c>.Show()</c> census. ⚠️ <b>Deliberately named without a count</b>
+/// — "N references" conflates units (call sites vs. declarations vs. find-all-references hits) and the
+/// two previous attempts at such a number were both wrong. Naming the site does the job a count was
+/// reaching for.
+/// </para>
+/// <b>Re-derived after D7
+/// merged, measured at commit <c>150b73b4</c> — re-derive before trusting these line numbers, and
+/// locate each site by its content, not by the number it had here.</b> There are now THREE
+/// lifetime-guarded <c>Show()</c> calls: <c>BackstageUiCoordinator.cs:607/:613</c>,
+/// <c>ScrollModeController.cs:295/:296</c>, and <c>SettingsUiCoordinator.cs:821/:822</c> — the last
+/// inside <c>RestoreCursorRing</c> (<c>:817</c>), the single helper that D7 funnelled all six Settings
+/// restore paths through (<c>:193, :302, :327, :350, :718, :844</c>), so one guard now covers six
+/// sites. THREE remain unguarded by lifetime, carrying only a view-model/modal flag:
+/// <c>OverlayMessageCoordinator.cs:322</c> and <c>:332</c> (alias taken at <c>:292</c>, gated on
+/// <c>CursorVM.IsVisible &amp;&amp; RingMayReshow</c>) and <c>OverlayVmBindingCoordinator.cs:194</c>
+/// (alias at <c>:176</c>, gated on <c>CursorVM.IsVisible &amp;&amp; !SettingsOpen &amp;&amp;
+/// !ProbeOpen &amp;&amp; RingMayReshow</c> — every term about modal state, none about the window).
+/// <b>All three are reachable only through a local alias, which is why D7's sweep, three coordinators
+/// and a member-name grep all missed them</b>; <b>these THREE</b> are roadmap ticket D11's, which will
+/// route them through one shared guarded helper and add an alias-following census ratchet. ⚠️ Read
+/// "one shared helper for every ring re-show" as covering D11's own three sites, <b>not</b> the
+/// <c>ProbeHost.cs:80</c> site below: that one is ticket 09's by an explicit scope ruling, D11 will not
+/// edit <c>ProbeHost</c> or <c>SubPixelProbeCoordinator</c>, and whichever of the two merges second
+/// updates the other's census row. <b>Neither ticket may assume the other owns it.</b> Two more sites sit outside
+/// this count, each for a stated MECHANISM rather than for whose ticket it is — ownership is not a
+/// reason to leave a site out of a census: <c>App.xaml.cs:1092</c> is the unconditional first show at
+/// startup, where no window can yet have been closed; and <c>ProbeHost.cs:80</c>
+/// (<c>ShowRingIfVisible</c>, the one field-aliased call) is <b>CONTAINED</b> — its only caller is
+/// <c>SubPixelProbeCoordinator.cs:1161</c>, <c>RestoreStep(_host.ShowRingIfVisible, "show the ring")</c>,
+/// and <c>RestoreStep</c> (<c>:1173</c>) wraps the step in try/catch and logs at Error (<c>:1181</c>),
+/// so a show-after-close there is swallowed and logged instead of crashing. ⛔ <b>Contained is not
+/// fixed, and the containment is exactly what makes a naive test worthless: a test asserting "no crash"
+/// at that site is GREEN BEFORE ANY FIX.</b> It is ticket 09's, which pins the absence of the Error
+/// line and the presence of an expected Debug/Information skip instead, and keeps the catch (its
+/// per-step isolation is deliberate, <c>:1148-1149</c>). Any of the three, or one not yet written, could call
 /// <c>Show()</c>/<c>Hide()</c> on an already-closed overlay with every assertion here, and the whole
 /// suite, green: nothing in this file inspects call sites. That is a real, open limit, not something a
 /// ratchet in this file can close without a different kind of test (a call-graph or usage scan); it has
@@ -174,9 +244,10 @@ using EyeCtrl.App.Services;
 /// expected" state for a single pinned target to fall into.
 /// </para>
 /// <para>
-/// <b>Which <c>Check</c> actually fired in each of the three mutation proofs</b> (the epic artifact at
-/// <c>artifacts/tickets/08b-overlay-lifetime-ratchet</c> has the full output, not an untracked worktree
-/// file): M1 (a type implementing <see cref="ICursorCircleOverlay"/> without lifetime)
+/// <b>Which <c>Check</c> actually fired in each of the three mutation proofs</b> (full output in the
+/// Backstage epic's ticket 08b evidence, against the tree merged by PR #414 — ⛔ that record is outside
+/// this repository and there is no tracked <c>artifacts/</c> path to find it under):
+/// M1 (a type implementing <see cref="ICursorCircleOverlay"/> without lifetime)
 /// fired the LAST check in assertion 1 (the lifetime-violation list) — the two anti-vacuity checks
 /// before it passed on real, undisturbed data. M2 (the property wrapped in a cast) fired the SECOND of
 /// assertion 2's two regex checks — the first (the field-type pin) passed, confirming the mutation did
@@ -192,8 +263,9 @@ public class OverlayWindowLifetimeGuardTests
 {
     /// <summary>
     /// The guarded set, in one place: an interface paired with the name of ONE concrete type known to
-    /// implement it today, used purely as the anti-vacuity anchor (not an exhaustive list). D7 extends
-    /// coverage by adding a line here, not by copying this test.
+    /// implement it today, used purely as the anti-vacuity anchor (not an exhaustive list). Extending
+    /// coverage means adding a line here, not copying this test. (D7 needed no line: it guarded call
+    /// sites on types this list already anchors, rather than introducing a newly guarded capability.)
     /// </summary>
     private sealed record GuardedOverlay(Type Interface, string AnchorImplementorName);
 

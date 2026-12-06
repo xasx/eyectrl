@@ -94,4 +94,7 @@
     <x:Static x:Key="FontSizeSubtitle"  Member="theme:Tokens.FontSizeSubtitle"/>
     <x:Static x:Key="FontSizeTitle"     Member="theme:Tokens.FontSizeTitle"/>
     <x:Static x:Key="FontSizeDisplay"   Member="theme:Tokens.FontSizeDisplay"/>
+    <!-- Ticket 10: off the ramp above (TokenDictionaryTests requires every non-brush Tokens
+         member to be exposed here, even one the Backstage badge consumes only from code). -->
+    <x:Static x:Key="FontSizeStatusBadge" Member="theme:Tokens.FontSizeStatusBadge"/>
 </ResourceDictionary>

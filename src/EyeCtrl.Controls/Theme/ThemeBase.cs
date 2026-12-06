@@ -135,6 +135,8 @@ public abstract class ThemeBase : ITheme
     public abstract double FontSizeTitle { get; }
     /// <inheritdoc />
     public abstract double FontSizeDisplay { get; }
+    /// <inheritdoc />
+    public abstract double FontSizeStatusBadge { get; }
 
     private SolidColorBrush? _surfaceDark;
     private SolidColorBrush? _surfaceDarkOpaque;

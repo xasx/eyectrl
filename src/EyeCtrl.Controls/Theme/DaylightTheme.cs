@@ -137,4 +137,6 @@ public sealed class DaylightTheme : ThemeBase
     public override double FontSizeTitle => 24.0;
     /// <inheritdoc />
     public override double FontSizeDisplay => 34.0;
+    /// <inheritdoc />
+    public override double FontSizeStatusBadge => 20.0;
 }

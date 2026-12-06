@@ -34,6 +34,14 @@ using Serilog;
 /// Any failure of the Core Audio layer logs once and degrades to instrument (3) only.
 /// </para>
 /// <para>
+/// F22 adds the keep-alive seam: a silent shared-mode render stream held open while the keyboard
+/// is shown (plus a 10 s tail after hide) so the render endpoint does not power-idle between the
+/// 20 ms winmm clicks. It is app state like the instruments: the real show/hide transitions start
+/// it and schedule the tail, a default-render-device change tears it down and reopens once if the
+/// keyboard is still shown, and any failure logs once, marks the show failed, and leaves the winmm
+/// click path completely untouched.
+/// </para>
+/// <para>
 /// Static on purpose: KeyboardSoundService instances are recreated by every settings apply, but
 /// the audio session — and therefore the first-click guard, the registrations and the per-show
 /// meter window — are app state shared by all of them. Lines are content-free (device names and
@@ -147,6 +155,45 @@ internal static class AudioSessionDiagnostics
         float? SamplePeak(Func<bool> stop);
     }
 
+    /// <summary>F22: the show's keep-alive state, logged as <c>keepalive=on|off|failed</c>.
+    /// <c>On</c> = the silent stream was open for this show; <c>Off</c> = no keep-alive was running
+    /// (not wired, stopped, or a show that never requested one); <c>Failed</c> = an open or a
+    /// device-change reopen failed, so the endpoint may idle and the winmm click path is on its own.</summary>
+    internal enum KeepAliveStatus
+    {
+        Off,
+        On,
+        Failed,
+    }
+
+    /// <summary>The log token for the hide line; lowercase and closed (on/off/failed).</summary>
+    internal static string ToLogValue(this KeepAliveStatus status) => status switch
+    {
+        KeepAliveStatus.On => "on",
+        KeepAliveStatus.Failed => "failed",
+        _ => "off",
+    };
+
+    /// <summary>The hide line's keep-alive fields: the show's state and the request→open time in
+    /// ms (0 when the stream was already open for a re-show, or no open succeeded).</summary>
+    internal readonly record struct KeepAliveSnapshot(KeepAliveStatus Status, int OpenMs);
+
+    /// <summary>F22's silent-stream seam. Production is <see cref="WasapiSilentKeepAlive"/>; tests
+    /// inject a fake so no test ever opens a real endpoint. Every method is signal-only on the
+    /// caller's thread; the worker owns the COM.</summary>
+    internal interface IAudioKeepAlive
+    {
+        void Start();
+        void StopAfterTail();
+        void OnDefaultDeviceChanged();
+        void Shutdown();
+        KeepAliveSnapshot TakeState();
+    }
+
+    /// <summary>One named value: how long the silent stream stays open after a real hide, so a
+    /// quick re-show does not restart it. The ticket fixes this at 10 s.</summary>
+    internal const int KeepAliveTailMs = 10_000;
+
     private static readonly object Gate = new();
     // Production wiring (review 01 F1): the Core Audio instruments are the DEFAULT — constructed
     // when this type is first touched and re-installable via EnsureProductionWiring. Tests replace
@@ -155,6 +202,10 @@ internal static class AudioSessionDiagnostics
     private static IAudioStateReader? _reader = new CoreAudioInterop.CoreAudioStateReader();
     private static IAudioChangeListener? _listener = new CoreAudioInterop.CoreAudioChangeObserver();
     private static IAudioMeterProbe? _meter = new CoreAudioInterop.CoreAudioMeterProbe();
+    // F22: deliberately NULL until EnsureProductionWiring installs the production keep-alive.
+    // Tests' ConfigureForTesting(null, null) therefore leaves the silent stream off by default;
+    // no test that shows a keyboard with the base fixture can ever open a real endpoint.
+    private static IAudioKeepAlive? _keepAlive;
     private static Action<AudioChange>? _changeEvent;
     private static int _firstClickDone;
     private static bool _endpointEventsAttached, _sessionEventsAttached;
@@ -206,7 +257,8 @@ internal static class AudioSessionDiagnostics
     /// family and made later drains time out. Tests run their parked work first (the collection
     /// base class does it in Dispose), or this throws — loud, per R6.</summary>
     internal static void ConfigureForTesting(
-        IAudioStateReader? reader, IAudioChangeListener? listener, IAudioMeterProbe? meter = null)
+        IAudioStateReader? reader, IAudioChangeListener? listener, IAudioMeterProbe? meter = null,
+        IAudioKeepAlive? keepAlive = null)
     {
         if (!DrainQueuedWork())
             throw new InvalidOperationException(
@@ -216,6 +268,7 @@ internal static class AudioSessionDiagnostics
             _reader = reader;
             _listener = listener;
             _meter = meter;
+            _keepAlive = keepAlive;
             _changeEvent = null;
             _firstClickDone = 0;
             _endpointEventsAttached = false;
@@ -253,13 +306,18 @@ internal static class AudioSessionDiagnostics
             Interlocked.CompareExchange(ref _reader, new CoreAudioInterop.CoreAudioStateReader(), null);
         if (Volatile.Read(ref _meter) is null)
             Interlocked.CompareExchange(ref _meter, new CoreAudioInterop.CoreAudioMeterProbe(), null);
+        // F22: constructing the keep-alive starts no thread and touches no COM; the silent stream
+        // is opened lazily on the keep-alive worker at the first real keyboard show.
+        if (Volatile.Read(ref _keepAlive) is null)
+            Interlocked.CompareExchange(ref _keepAlive, new WasapiSilentKeepAlive(), null);
     }
 
     /// <summary>Test accessor for the composition pin: true iff the REAL Core Audio set is wired.</summary>
     internal static bool ProductionWired =>
         _reader is CoreAudioInterop.CoreAudioStateReader
         && _listener is CoreAudioInterop.CoreAudioChangeObserver
-        && _meter is CoreAudioInterop.CoreAudioMeterProbe;
+        && _meter is CoreAudioInterop.CoreAudioMeterProbe
+        && _keepAlive is WasapiSilentKeepAlive;
 
     /// <summary>The queued unit of the first click. Registration comes FIRST (F10 item 4: the
     /// endpoint volume callback and ducking must exist before the first click's state is read and
@@ -327,6 +385,56 @@ internal static class AudioSessionDiagnostics
         LogSnapshot();
         if (_endpointEventsAttached && _sessionEventsAttached) return;
         TryRegisterChangeEvents();
+    }
+
+    /// <summary>A real keyboard show (KeyboardSoundService.OnKeyboardShown): start or reuse the
+    /// F22 silent stream. Signal-only on the dispatcher — the stream open is the keep-alive
+    /// worker's work, never the UI thread's.</summary>
+    public static void OnKeepAliveShown()
+    {
+        if (Volatile.Read(ref _shutDown) == 1) return;
+        var keepAlive = _keepAlive;
+        if (keepAlive is null) return;
+        try
+        {
+            keepAlive.Start();
+        }
+        catch (Exception ex)
+        {
+            ReportFailure("keep-alive start", ex);
+        }
+    }
+
+    /// <summary>A real keyboard hide: schedule the silent stream's 10 s tail. Signal-only; the
+    /// hide line has already captured the show's keep-alive state.</summary>
+    public static void OnKeepAliveHidden()
+    {
+        if (Volatile.Read(ref _shutDown) == 1) return;
+        var keepAlive = _keepAlive;
+        if (keepAlive is null) return;
+        try
+        {
+            keepAlive.StopAfterTail();
+        }
+        catch (Exception ex)
+        {
+            ReportFailure("keep-alive tail", ex);
+        }
+    }
+
+    /// <summary>The hide line's F22 fields. An absent seam is Off; a seam that throws while being
+    /// read is Failed (defensive — the line must still be written, and a broken keep-alive must
+    /// never cost the click line).</summary>
+    internal static KeepAliveSnapshot TakeKeepAliveState()
+    {
+        try
+        {
+            return _keepAlive?.TakeState() ?? new KeepAliveSnapshot(KeepAliveStatus.Off, 0);
+        }
+        catch
+        {
+            return new KeepAliveSnapshot(KeepAliveStatus.Failed, 0);
+        }
     }
 
     // ---- F10: per-show instruments (the meter window and the start-latency measurements) ----
@@ -493,7 +601,13 @@ internal static class AudioSessionDiagnostics
 
     /// <summary>The click→Active measurement (F10 add-on): one queued request per played click,
     /// popped by the session's own Active transition. Runs on the WASAPI callback thread; the
-    /// window is the one the click was requested in, so a late event cannot land in a new show.</summary>
+    /// window is the one the click was requested in, so a late event cannot land in a new show.
+    /// <para>
+    /// F22: this is a SESSION-START metric, not audibility. With the silent keep-alive stream open
+    /// our process session is Active for the whole show, so <see cref="OnClickPlayed"/> queues no
+    /// stamps and <c>late</c>/<c>maxlatems</c> read 0. <c>silent</c> (the endpoint meter) remains
+    /// the signal that says whether the click produced output.
+    /// </para></summary>
     private static void RecordStartLatency()
     {
         // Drop stamps whose Active was never observed instead of attributing them to a later
@@ -604,6 +718,24 @@ internal static class AudioSessionDiagnostics
         try
         {
             Emit(change.Line);
+            if (change.Kind == AudioChangeKind.DefaultDevice)
+            {
+                // F22: the silent stream belongs to the old endpoint. The keep-alive method is
+                // signal-only (its worker tears down and makes at most one reopen attempt); a
+                // WASAPI callback thread must never run COM here.
+                var keepAlive = _keepAlive;
+                if (keepAlive is not null)
+                {
+                    try
+                    {
+                        keepAlive.OnDefaultDeviceChanged();
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportFailure("keep-alive device change", ex);
+                    }
+                }
+            }
             if (change.Kind != AudioChangeKind.SessionState) return;
             if (change.SessionState == "Active")
             {
@@ -663,6 +795,20 @@ internal static class AudioSessionDiagnostics
     public static void Shutdown()
     {
         if (Interlocked.Exchange(ref _shutDown, 1) == 1) return;
+        // F22: signal-and-return like the listener teardown. If the worker is mid-open/pump it
+        // closes on its next turn; the process exit cleans up whatever is still running.
+        var keepAlive = _keepAlive;
+        if (keepAlive is not null)
+        {
+            try
+            {
+                keepAlive.Shutdown();
+            }
+            catch
+            {
+                // Teardown: never let the keep-alive ruin the exit path.
+            }
+        }
         var listener = _listener;
         if (listener is null) return;
         ThreadPool.QueueUserWorkItem(_ =>

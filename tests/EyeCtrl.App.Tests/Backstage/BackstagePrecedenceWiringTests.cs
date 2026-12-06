@@ -82,7 +82,7 @@ public class BackstagePrecedenceWiringTests
                 "Settings' Closed handler can restore the cursor ring while Backstage owns the screen; the "
                 + "Settings close is posted by CloseSettingsMessage and lands AFTER Backstage hid the ring.")
             .That(source.Contains(
-                "if(Context.CursorVM.IsVisible&&!_modal.ProbeOpen&&!_modal.BackstageOpen)Context.OverlayManager.CursorCircle.Show();"))
+                "if(Context.CursorVM.IsVisible&&!_modal.ProbeOpen&&!_modal.BackstageOpen)RestoreCursorRing();"))
             .IsTrue();
     }
 

@@ -13,6 +13,7 @@ using EyeCtrl.Core.Models;
 using EyeCtrl.Core.Processing;
 using EyeCtrl.Core.Services;
 using EyeCtrl.ViewModels.Messages;
+using Serilog;
 
 /// <summary>
 /// The T0(a) lag-mark button: a temporary, dwellable "Lag" overlay, shown only in an instrumented
@@ -118,6 +119,17 @@ public partial class LagMarkWindow : OverlayWindow, ILagMarkPresenter
     /// <inheritdoc />
     public void ShowButton()
     {
+        // A window the exit teardown already closed can never be shown again: WPF throws
+        // InvalidOperationException from Show(), and the Settings Closed handler runs this path
+        // synchronously (Application.Shutdown closes the windows first: Backstage's 2026-11-30
+        // crash class, T08). The button is a session fixture with no post-close re-show, so name
+        // the window state and leave it down instead of reaching Show().
+        if (IsClosed)
+        {
+            Log.Debug("LagMark: window already closed; not showing the button");
+            return;
+        }
+
         if (_isShowing) return;
 
         Prepare(SystemParameters.WorkArea);

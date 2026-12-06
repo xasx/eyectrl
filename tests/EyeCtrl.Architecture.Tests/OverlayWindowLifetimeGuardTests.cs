@@ -94,9 +94,10 @@ using EyeCtrl.App.Services;
 /// single-assertion test (reviewer's M2). Scanning test assemblies would redden that intentional
 /// omission; the next person would then "fix" the fake, which would silently destroy the M2 mutation
 /// separation on the very crash-fix test this whole guard exists for. Confirmed directly: a full,
-/// unmutated suite run shows no RED anywhere that constructs <c>FakeCursorCircleOverlay</c> (see the
-/// epic artifact at <c>artifacts/tickets/08b-overlay-lifetime-ratchet</c>, not an untracked worktree
-/// file) — the scope is not just declared here, it was checked to actually hold.
+/// unmutated suite run shows no RED anywhere that constructs <c>FakeCursorCircleOverlay</c> — recorded
+/// in the Backstage epic's ticket 08b evidence, against the tree merged by PR #414. ⛔ That record
+/// lives OUTSIDE this repository: nothing under an <c>artifacts/</c> path is tracked here, so do not
+/// look for one in a checkout. The scope is not just declared here, it was checked to actually hold.
 /// </para>
 /// <para>
 /// <b>Deliberately excluded from the guarded set</b> (<see cref="GuardedOverlays"/>), both declared in
@@ -143,9 +144,18 @@ using EyeCtrl.App.Services;
 /// within the hour. That is why the census below was built from every <c>.Show()</c> call on a
 /// <c>CursorCircle</c>-typed reference — direct, local-aliased or field-aliased — not from a grep for
 /// the member-access text. <b>The reproducible search space, measured at <c>150b73b4</c>: every
-/// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such calls — seven on a local named
-/// <c>cursorCircle</c> and one on the field <c>_cursorCircle</c> — against declarations found by
-/// scanning for the <c>ICursorCircleOverlay</c>/<c>CursorCircleWindow</c> TYPE, not for a name.</b>
+/// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such calls — seven on a reference spelled
+/// <c>cursorCircle</c> (six locals and one METHOD PARAMETER, <c>App.xaml.cs:1087</c>) and one on the
+/// field <c>_cursorCircle</c> — against declarations found by scanning for the
+/// <c>ICursorCircleOverlay</c>/<c>CursorCircleWindow</c> TYPE, not for a name.</b> ⚠️ <b>Do not read
+/// that breakdown as the taxonomy: the binding kind is exactly what keeps being too narrow.</b> An
+/// earlier revision said "aliased to a local" and missed the field; its replacement said "local or
+/// field" and missed the parameter. <b>Scan for the TYPE — that is the only formulation that has not
+/// yet been found wanting.</b> 📌 A type scan finds NINE references, not eight: the ninth is
+/// <c>BlockedInputCoordinator.cs:28</c>, a second constructor-injected field (<c>:58</c>, wired at
+/// <c>EventCoordinator.cs:372</c>) that calls only <c>SetBlocked</c> (<c>:103</c>, <c>:177</c>) and
+/// never <c>.Show()</c> — correctly absent from a <c>.Show()</c> census, named here so that EIGHT is
+/// reproducible rather than merely trusted.
 /// <b>Re-derived after D7
 /// merged, measured at commit <c>150b73b4</c> — re-derive before trusting these line numbers, and
 /// locate each site by its content, not by the number it had here.</b> There are now THREE
@@ -159,8 +169,12 @@ using EyeCtrl.App.Services;
 /// (alias at <c>:176</c>, gated on <c>CursorVM.IsVisible &amp;&amp; !SettingsOpen &amp;&amp;
 /// !ProbeOpen &amp;&amp; RingMayReshow</c> — every term about modal state, none about the window).
 /// <b>All three are reachable only through a local alias, which is why D7's sweep, three coordinators
-/// and a member-name grep all missed them</b>; they are roadmap ticket D11's, with one shared guarded
-/// helper for every ring re-show plus an alias-following census ratchet. Two more sites sit outside
+/// and a member-name grep all missed them</b>; <b>these THREE</b> are roadmap ticket D11's, which will
+/// route them through one shared guarded helper and add an alias-following census ratchet. ⚠️ Read
+/// "one shared helper for every ring re-show" as covering D11's own three sites, <b>not</b> the
+/// <c>ProbeHost.cs:80</c> site below: that one is ticket 09's by an explicit scope ruling, D11 will not
+/// edit <c>ProbeHost</c> or <c>SubPixelProbeCoordinator</c>, and whichever of the two merges second
+/// updates the other's census row. <b>Neither ticket may assume the other owns it.</b> Two more sites sit outside
 /// this count, each for a stated MECHANISM rather than for whose ticket it is — ownership is not a
 /// reason to leave a site out of a census: <c>App.xaml.cs:1092</c> is the unconditional first show at
 /// startup, where no window can yet have been closed; and <c>ProbeHost.cs:80</c>
@@ -198,9 +212,10 @@ using EyeCtrl.App.Services;
 /// expected" state for a single pinned target to fall into.
 /// </para>
 /// <para>
-/// <b>Which <c>Check</c> actually fired in each of the three mutation proofs</b> (the epic artifact at
-/// <c>artifacts/tickets/08b-overlay-lifetime-ratchet</c> has the full output, not an untracked worktree
-/// file): M1 (a type implementing <see cref="ICursorCircleOverlay"/> without lifetime)
+/// <b>Which <c>Check</c> actually fired in each of the three mutation proofs</b> (full output in the
+/// Backstage epic's ticket 08b evidence, against the tree merged by PR #414 — ⛔ that record is outside
+/// this repository and there is no tracked <c>artifacts/</c> path to find it under):
+/// M1 (a type implementing <see cref="ICursorCircleOverlay"/> without lifetime)
 /// fired the LAST check in assertion 1 (the lifetime-violation list) — the two anti-vacuity checks
 /// before it passed on real, undisturbed data. M2 (the property wrapped in a cast) fired the SECOND of
 /// assertion 2's two regex checks — the first (the field-type pin) passed, confirming the mutation did

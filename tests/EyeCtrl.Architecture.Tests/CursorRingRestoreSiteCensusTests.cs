@@ -36,12 +36,15 @@ using System.Text.RegularExpressions;
 /// <c>CallRegex</c>'s optional identifier group did not capture anything, because the receiver is a
 /// cast (<c>((CursorCircleWindow)x).Show()</c>), an indexer, or similar: this scan cannot name its
 /// type, so it fails <c>unresolved</c> rather than being mistaken for a bare <c>this.Show()</c> —
-/// UNLESS the exact file is named in <see cref="ConfirmedNonRingCastReceivers"/>, a short,
-/// human-read, found-exactly-once list for the one such call this scan found in real production
-/// code (<c>SplashThreadLauncher.cs</c>'s <c>((Window)window).Show()</c>, nothing to do with the
-/// ring). A null-forgiving dereference (<c>cursorCircle!.Show()</c>) does NOT hit this path at all —
-/// <c>CallRegex</c> matches straight through the <c>!</c> and resolves the identifier
-/// normally.</description></item>
+/// UNLESS the exact FILE and the exact RECEIVER TEXT (a short substring immediately before the
+/// call, e.g. <c>((Window)window)</c>) are both named in <see cref="ConfirmedNonRingCastReceivers"/>,
+/// a short, human-read, found-exactly-once list for the one such call this scan found in real
+/// production code (<c>SplashThreadLauncher.cs</c>'s <c>((Window)window).Show()</c>, nothing to do
+/// with the ring). Keying on the receiver text too (review-02 finding 4) means a SECOND, DIFFERENT
+/// cast landing in the same file still fails its own <c>unresolved</c> rather than being silently
+/// counted against this entry. A null-forgiving dereference (<c>cursorCircle!.Show()</c>) does NOT
+/// hit this path at all — <c>CallRegex</c> matches straight through the <c>!</c> and resolves the
+/// identifier normally.</description></item>
 /// <item><description>No receiver at all, or an explicit <c>this.</c>/<c>base.</c> (WPF's own
 /// <c>Show()</c>/<c>base.Show()</c>, ~26 of these across unrelated overlay windows — <c>this</c>
 /// and <c>base</c> are keywords, never declared, so a declaration lookup for either would always
@@ -137,10 +140,12 @@ public class CursorRingRestoreSiteCensusTests
         new("Diagnostics/SubPixel/ProbeHost.cs", "ShowRingIfVisible",
             "contained by RestoreStep: SubPixelProbeCoordinator.cs wraps every restore step, this one " +
             "included, in a try/catch that logs and swallows (T09 scope, ring 38a61b5c). Found EXACTLY " +
-            "ONCE is the point: when Backstage's T09 routes ProbeHost.cs:80 through " +
-            "CursorRingRestore.ShowIfOpen (or guards it inline), DELETE this entry — it will then find " +
-            "zero matches and fail loudly, which is the intended signal to remove it, not a bug to " +
-            "work around."),
+            "ONCE is the point: T09's agreed shape is to test IsClosed itself (for its own skip log) " +
+            "and then call CursorRingRestore.ShowIfOpen — once it does, this call site stops being a " +
+            "bare cursorCircle.Show() at all, this entry finds zero matches, and DELETE it then (review-02: " +
+            "an inline IsClosed guard WITHOUT routing through ShowIfOpen is still a bare Show() call " +
+            "this scan would find, so the entry must stay — with its reason rewritten — rather than " +
+            "being deleted in that case)."),
         new("Services/CursorRingRestore.cs", "ShowIfOpen",
             "review-01 finding 3: this IS the guard. Every other site in this file is reached by " +
             "routing through ShowIfOpen, so ShowIfOpen's OWN body is the one place a bare " +
@@ -155,17 +160,20 @@ public class CursorRingRestoreSiteCensusTests
     /// <c>((Window)window).Show()</c> in <c>SplashThreadLauncher.cs</c>, casting the splash window
     /// to its own WPF base type, nothing to do with <c>CursorCircleWindow</c>/<c>ICursorCircleOverlay</c>.
     /// Rather than fail the whole scan on an unrelated, pre-existing, correctly-non-ring call, each
-    /// entry here is a human-read confirmation, keyed by file and required to be found EXACTLY once
-    /// — the same discipline <see cref="AllowedUnguardedShows"/> uses, so a SECOND cast landing in
-    /// the same file does not silently ride along under this entry's name.
+    /// entry here is a human-read confirmation, required to be found EXACTLY once — the same
+    /// discipline <see cref="AllowedUnguardedShows"/> uses. Review-02 finding 4/nit 4: keyed by file
+    /// AND the receiver's own text (<see cref="ReceiverText"/>), not file alone — a SECOND, DIFFERENT
+    /// cast landing in the same file must not be silently counted against this entry (which would
+    /// read as "found 2" and point at the wrong site); it fails its own, separate
+    /// <c>unresolved</c> instead.
     /// </summary>
-    private sealed record ConfirmedNonRingCastReceiver(string RelativeFile, string Description);
+    private sealed record ConfirmedNonRingCastReceiver(string RelativeFile, string ReceiverText, string Description);
 
     private static readonly ConfirmedNonRingCastReceiver[] ConfirmedNonRingCastReceivers =
     [
-        new("Overlays/SplashThreadLauncher.cs",
-            "((Window)window).Show() — the splash window cast to Window, its own WPF base type; " +
-            "unrelated to the cursor ring entirely"),
+        new("Overlays/SplashThreadLauncher.cs", "((Window)window)",
+            "the splash window cast to Window, its own WPF base type; unrelated to the cursor ring " +
+            "entirely"),
     ];
 
     private enum Receiver { Ring, NonRing, Unresolved }
@@ -175,8 +183,13 @@ public class CursorRingRestoreSiteCensusTests
     private List<RingCall> GuardedOrAllowedShowCalls { get; } = new();
     private List<RingCall> RaiseToTopCalls { get; } = new();
     private List<(string RelativeFile, int Line, string Receiver)> NonRingCalls { get; } = new();
-    private Dictionary<AllowedUnguardedShow, int> AllowedHitCounts { get; } = new();
-    private Dictionary<ConfirmedNonRingCastReceiver, int> ConfirmedCastHitCounts { get; } = new();
+
+    // Review-02 nit 3: each entry's hits are the LINES found, not just a count, so a "found N"
+    // message can name where — and, for N > 1, whether the extra hit really is a second call
+    // inside the SAME method or just shares the method name NearestEnclosingMethodName attributed
+    // to it (a modifier-less method mis-attributed to the one before it, say).
+    private Dictionary<AllowedUnguardedShow, List<int>> AllowedHitLines { get; } = new();
+    private Dictionary<ConfirmedNonRingCastReceiver, List<int>> ConfirmedCastHitLines { get; } = new();
 
     [Fact]
     public void EveryRingShowCallSite_IsGuardedRoutedOrNamedAsAnException()
@@ -213,12 +226,22 @@ public class CursorRingRestoreSiteCensusTests
                     // itself.
                     if (IsChainedMemberAccess(text, call.Index))
                     {
-                        var confirmed = ConfirmedNonRingCastReceivers.FirstOrDefault(
-                            c => file_endswith(file.Relative, c.RelativeFile));
+                        // Review-02 finding 4/nit 4: match on the receiver's own TEXT, not just the
+                        // file, so a second, different cast landing in the same file cannot be
+                        // silently counted against this entry. The snippet is read backwards from
+                        // the call so it covers the receiver expression itself, not the whole
+                        // enclosing statement.
+                        var snippetStart = Math.Max(0, call.Index - 120);
+                        var snippet = text[snippetStart..call.Index];
+                        var confirmed = ConfirmedNonRingCastReceivers.FirstOrDefault(c =>
+                            file_endswith(file.Relative, c.RelativeFile)
+                            && snippet.Contains(c.ReceiverText, StringComparison.Ordinal));
                         if (confirmed is not null)
                         {
                             NonRingCalls.Add((file.Relative, line, "(cast, confirmed non-ring: " + confirmed.Description + ")"));
-                            ConfirmedCastHitCounts[confirmed] = ConfirmedCastHitCounts.GetValueOrDefault(confirmed) + 1;
+                            if (!ConfirmedCastHitLines.TryGetValue(confirmed, out var lines))
+                                ConfirmedCastHitLines[confirmed] = lines = new List<int>();
+                            lines.Add(line);
                             continue;
                         }
 
@@ -293,25 +316,31 @@ public class CursorRingRestoreSiteCensusTests
         // single site attributed to that name really was the ONE expected call.
         foreach (var allowed in AllowedUnguardedShows)
         {
-            var count = AllowedHitCounts.GetValueOrDefault(allowed);
-            if (count != 1)
+            var lines = AllowedHitLines.GetValueOrDefault(allowed) ?? new List<int>();
+            if (lines.Count != 1)
                 violations.Add($"[allow-list] {allowed.RelativeFile} / {allowed.EnclosingMethod} must " +
-                                $"be found EXACTLY ONCE (found {count}). Zero means the named exception " +
-                                "no longer applies — delete the entry, don't leave it pointing at " +
-                                "nothing. More than one means a NEW, unclassified ring Show() landed " +
-                                "in the same method and is hiding behind this entry's name — route it " +
-                                "through ShowIfOpen or give it its own named exception.");
+                                $"be found EXACTLY ONCE (found {lines.Count}" +
+                                (lines.Count > 0 ? ", at line(s) " + string.Join(", ", lines) : "") +
+                                "). Zero means the named exception no longer applies — delete the " +
+                                "entry, don't leave it pointing at nothing. More than one means a " +
+                                "SECOND Show() call was attributed to this (file, enclosing-method-name) " +
+                                "pair — it may sit in a genuinely different method that " +
+                                "NearestEnclosingMethodName mis-attributed to this name (a " +
+                                "modifier-less method right after it, say); check the line(s) above " +
+                                "before assuming it is literally inside the same method body. Route " +
+                                "it through ShowIfOpen or give it its own named exception.");
         }
 
         foreach (var confirmed in ConfirmedNonRingCastReceivers)
         {
-            var count = ConfirmedCastHitCounts.GetValueOrDefault(confirmed);
-            if (count != 1)
-                violations.Add($"[confirmed-cast] {confirmed.RelativeFile} ({confirmed.Description}) " +
-                                $"must be found EXACTLY ONCE (found {count}). Zero means this " +
-                                "confirmed-non-ring cast no longer exists in that shape — delete the " +
-                                "entry. More than one means a SECOND, unreviewed cast/null-forgiving " +
-                                "receiver is hiding behind this entry's file match.");
+            var lines = ConfirmedCastHitLines.GetValueOrDefault(confirmed) ?? new List<int>();
+            if (lines.Count != 1)
+                violations.Add($"[confirmed-cast] {confirmed.RelativeFile} ({confirmed.ReceiverText}: " +
+                                $"{confirmed.Description}) must be found EXACTLY ONCE (found " +
+                                $"{lines.Count}" + (lines.Count > 0 ? ", at line(s) " + string.Join(", ", lines) : "") +
+                                "). Zero means this confirmed-non-ring cast no longer exists in that " +
+                                "shape — delete the entry. More than one means a second occurrence of " +
+                                "the SAME receiver text landed at a new line — check the line(s) above.");
         }
 
         Check.WithCustomMessage(
@@ -376,7 +405,9 @@ public class CursorRingRestoreSiteCensusTests
         if (allowed is not null)
         {
             GuardedOrAllowedShowCalls.Add(new RingCall(relativeFile, line, member, receiverText));
-            AllowedHitCounts[allowed] = AllowedHitCounts.GetValueOrDefault(allowed) + 1;
+            if (!AllowedHitLines.TryGetValue(allowed, out var lines))
+                AllowedHitLines[allowed] = lines = new List<int>();
+            lines.Add(line);
             return;
         }
 
@@ -486,7 +517,14 @@ public class CursorRingRestoreSiteCensusTests
         var candidates = new List<(int Index, char Kind)>();
         if (ringMatch is { } r) candidates.Add((r.Index, 'R'));
         if (varMatch is { } v) candidates.Add((v.Index, 'V'));
-        if (otherMatch is { } o) candidates.Add((o.Index, 'O'));
+        // Review-02 finding 1 (plant P17, a regression from fixup-01): the generic fallback also
+        // matches USAGES of the name, not just declarations — `TrackP17(this, r)`, `return r;`,
+        // `out r)` all match "[type-token] r [=;,)]" textually. Letting "nearest wins" include it
+        // meant a usage sitting between a real `var r = ….CursorCircle;` alias and `r.Show()` could
+        // shadow the genuine ring declaration. The generic candidate is therefore only even
+        // considered when NEITHER a ring nor a var declaration was found at all — never picked over
+        // one that exists but happens to sit farther back.
+        if (otherMatch is { } o && candidates.Count == 0) candidates.Add((o.Index, 'O'));
 
         if (candidates.Count == 0) return Receiver.Unresolved;
 
@@ -497,7 +535,14 @@ public class CursorRingRestoreSiteCensusTests
                 return Receiver.Ring;
             case 'V':
                 var rhs = varMatch!.Groups[1].Value.Trim();
-                if (Regex.IsMatch(rhs, @"\.CursorCircle\s*$")) return Receiver.Ring;
+                // Review-02 finding 2 (plant P18, pre-existing, unstated): requiring the RHS to END
+                // in ".CursorCircle" missed `….CursorCircle!`, `… as ICursorCircleOverlay`,
+                // `… ?? throw …` — the null-forgiving sibling of plant P1, which fixup-01 closed
+                // only at the call site, not here. Any RHS that mentions CursorCircle anywhere is
+                // now treated as ring — fail-closed, matching this scan's "when in doubt, call it
+                // ring" direction everywhere else (a false "ring" only means an extra site to
+                // guard/allow-list by hand, never a silent miss).
+                if (Regex.IsMatch(rhs, @"\bCursorCircle\b")) return Receiver.Ring;
 
                 var aliasOf = Regex.Match(rhs, @"^(\w+)$");
                 if (aliasOf.Success && aliasOf.Groups[1].Value != ident)

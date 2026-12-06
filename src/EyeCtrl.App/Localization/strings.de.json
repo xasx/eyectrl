@@ -2327,8 +2327,8 @@
     "src": "71fcb23a"
   },
   "settings.dwell.toolbar_summon_depth.description": {
-    "text": "Wie weit der Blick über den Bildschirmrand hinausgehen muss. Ein kleinerer Wert ruft sie schon bei kurzem Überschreiten auf; ein größerer verhindert versehentliches Aufrufen.",
-    "src": "c7df0b46"
+    "text": "Wie weit der Blick über den Bildschirmrand hinausgehen muss. Ein kleinerer Wert ruft sie schon bei kurzem Überschreiten auf; ein größerer verhindert versehentliches Aufrufen. Abseits der Symbolleiste muss der Blick mindestens 100 px hinausgehen, außer während EyeCtrl pausiert ist.",
+    "src": "5745e073"
   },
   "settings.dwell.toolbar_summon_depth.label": {
     "text": "Symbolleiste aufrufen: Abstand (px)",

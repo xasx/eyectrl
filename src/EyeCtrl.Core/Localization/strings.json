@@ -4214,7 +4214,7 @@
     "args": []
   },
   "settings.dwell.toolbar_summon_depth.description": {
-    "text": "How far past the screen edge to look. A smaller value summons from a shallower look; a larger one avoids accidental summons.",
+    "text": "How far past the screen edge to look. A smaller value summons from a shallower look; a larger one avoids accidental summons. Away from the toolbar, the look must go at least 100 px past the edge, except while EyeCtrl is paused.",
     "who": "user",
     "where": "settings",
     "fit": "prose",

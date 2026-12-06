@@ -135,10 +135,18 @@ using EyeCtrl.App.Services;
 /// </description></item>
 /// <item><description><b>This file proves the CAPABILITY exists and is reachable — it does not prove any
 /// restore site actually USES it.</b> A plain <c>CursorCircle.Show()</c> grep UNDERCOUNTS: a call site
-/// that aliases <c>OverlayManager.CursorCircle</c> to a local first — <c>var cursorCircle = ...;</c>,
-/// then <c>cursorCircle.Show();</c> lines or even methods later — never shows up under that string.
-/// That is why the census below was built from every <c>.Show()</c> call on a <c>CursorCircle</c>-typed
-/// reference, direct or aliased, not from a grep for the member-access text. <b>Re-derived after D7
+/// that aliases <c>OverlayManager.CursorCircle</c> — to a local, <c>var cursorCircle = ...;</c> then
+/// <c>cursorCircle.Show();</c> lines or even methods later, <b>or to a FIELD injected through the
+/// constructor</b>, as <c>ProbeHost</c> does — never shows up under that string. ⚠️ <b>The alias may be
+/// a field, not only a local: a census that follows locals alone still undercounts</b>, and that
+/// narrower wording in an earlier revision of this comment was itself challenged by a second reader
+/// within the hour. That is why the census below was built from every <c>.Show()</c> call on a
+/// <c>CursorCircle</c>-typed reference — direct, local-aliased or field-aliased — not from a grep for
+/// the member-access text. <b>The reproducible search space, measured at <c>150b73b4</c>: every
+/// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such calls — seven on a local named
+/// <c>cursorCircle</c> and one on the field <c>_cursorCircle</c> — against declarations found by
+/// scanning for the <c>ICursorCircleOverlay</c>/<c>CursorCircleWindow</c> TYPE, not for a name.</b>
+/// <b>Re-derived after D7
 /// merged, measured at commit <c>150b73b4</c> — re-derive before trusting these line numbers, and
 /// locate each site by its content, not by the number it had here.</b> There are now THREE
 /// lifetime-guarded <c>Show()</c> calls: <c>BackstageUiCoordinator.cs:607/:613</c>,
@@ -153,8 +161,17 @@ using EyeCtrl.App.Services;
 /// <b>All three are reachable only through a local alias, which is why D7's sweep, three coordinators
 /// and a member-name grep all missed them</b>; they are roadmap ticket D11's, with one shared guarded
 /// helper for every ring re-show plus an alias-following census ratchet. Two more sites sit outside
-/// this count: <c>App.xaml.cs:1092</c> is an unconditional startup show, and <c>ProbeHost.cs:80</c>
-/// belongs to a different ticket's scope. Any of the three, or one not yet written, could call
+/// this count, each for a stated MECHANISM rather than for whose ticket it is — ownership is not a
+/// reason to leave a site out of a census: <c>App.xaml.cs:1092</c> is the unconditional first show at
+/// startup, where no window can yet have been closed; and <c>ProbeHost.cs:80</c>
+/// (<c>ShowRingIfVisible</c>, the one field-aliased call) is <b>CONTAINED</b> — its only caller is
+/// <c>SubPixelProbeCoordinator.cs:1161</c>, <c>RestoreStep(_host.ShowRingIfVisible, "show the ring")</c>,
+/// and <c>RestoreStep</c> (<c>:1173</c>) wraps the step in try/catch and logs at Error (<c>:1181</c>),
+/// so a show-after-close there is swallowed and logged instead of crashing. ⛔ <b>Contained is not
+/// fixed, and the containment is exactly what makes a naive test worthless: a test asserting "no crash"
+/// at that site is GREEN BEFORE ANY FIX.</b> It is ticket 09's, which pins the absence of the Error
+/// line and the presence of an expected Debug/Information skip instead, and keeps the catch (its
+/// per-step isolation is deliberate, <c>:1148-1149</c>). Any of the three, or one not yet written, could call
 /// <c>Show()</c>/<c>Hide()</c> on an already-closed overlay with every assertion here, and the whole
 /// suite, green: nothing in this file inspects call sites. That is a real, open limit, not something a
 /// ratchet in this file can close without a different kind of test (a call-graph or usage scan); it has

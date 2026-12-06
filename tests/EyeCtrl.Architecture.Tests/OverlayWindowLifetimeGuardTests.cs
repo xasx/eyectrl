@@ -166,8 +166,10 @@ using EyeCtrl.App.Services;
 /// member grep is a further cross-check, bounding the alias set from above.
 /// </para>
 /// <para>
-/// 💡 <b>FOUR formulations of this census's method have been written and all FOUR had a gap</b>, each
-/// found by a different reader shortly after the previous fix: "aliased to a local" missed the FIELD;
+/// 💡 <b>FOUR formulations of this census's method have been written and all FOUR had a gap</b>, found
+/// across four revisions by TWO readers — three of them by the same reviewer re-deriving after each
+/// fix, which is a stronger argument for the practice than four independent discoveries would be:
+/// "aliased to a local" missed the FIELD;
 /// "local or field" missed the METHOD PARAMETER; "scan for the TYPE" misses EVERY LOCAL (all eight
 /// <c>cursorCircle</c> locals are <c>var</c>-declared, so the type name never appears at their
 /// declaration — a type grep returns only parameters, fields, properties and doc comments, and not one

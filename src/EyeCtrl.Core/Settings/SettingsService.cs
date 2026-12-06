@@ -950,7 +950,7 @@ public class SettingsService
     // ── Keyboard dwell floor clamp ───────────────────────────────────────────────────────────────
     //
     // WHY raw JSON and not the deserialized object: KeyboardKeyDwellMs / KeyboardPredictionDwellMs
-    // are [ObservableProperty] setters whose guards now floor at
+    // / KeyboardCompletionDwellMs are [ObservableProperty] setters whose guards now floor at
     // AdaptationDwellRanges.KeyboardMinDwellMs (300). That floor closes the SINGLE-stall case (a
     // dwell can no longer be completed by one credited ≤150 ms silence — the per-gap multi-stall
     // qualifier lives on DwellDetector.MaxCreditedSampleGapUs) — but a file written before the
@@ -968,12 +968,14 @@ public class SettingsService
     private const string DwellSectionName = "dwell";
     private const string KeyboardKeyDwellMsKey = "keyboardKeyDwellMs";
     private const string KeyboardPredictionDwellMsKey = "keyboardPredictionDwellMs";
+    private const string KeyboardCompletionDwellMsKey = "keyboardCompletionDwellMs";
 
     private static string ClampKeyboardDwellFloor(string json)
     {
-        // Cheap reject: neither key present means nothing to clamp (the common already-legal file).
+        // Cheap reject: none of the keys present means nothing to clamp (the common already-legal file).
         if (!json.Contains($"\"{KeyboardKeyDwellMsKey}\"", StringComparison.Ordinal)
-            && !json.Contains($"\"{KeyboardPredictionDwellMsKey}\"", StringComparison.Ordinal))
+            && !json.Contains($"\"{KeyboardPredictionDwellMsKey}\"", StringComparison.Ordinal)
+            && !json.Contains($"\"{KeyboardCompletionDwellMsKey}\"", StringComparison.Ordinal))
             return json;
 
         JsonObject? root;
@@ -985,7 +987,8 @@ public class SettingsService
 
         bool clampedKey = ClampDwellField(dwell, KeyboardKeyDwellMsKey);
         bool clampedPrediction = ClampDwellField(dwell, KeyboardPredictionDwellMsKey);
-        return clampedKey || clampedPrediction ? root.ToJsonString(JsonOptions) : json;
+        bool clampedCompletion = ClampDwellField(dwell, KeyboardCompletionDwellMsKey);
+        return clampedKey || clampedPrediction || clampedCompletion ? root.ToJsonString(JsonOptions) : json;
     }
 
     private static bool ClampDwellField(JsonObject dwell, string key)

@@ -17,8 +17,8 @@ public static class AdaptationDwellRanges
     /// <summary>See <see cref="StandardMinDwellMs"/>.</summary>
     public const int StandardMaxDwellMs = 2000;
     /// <summary>
-    /// KeyboardKeyDwellMs / KeyboardPredictionDwellMs (also the emoji grid's category tabs, which
-    /// read KeyboardKeyDwellMs): 300–1500 ms.
+    /// KeyboardKeyDwellMs / KeyboardPredictionDwellMs / KeyboardCompletionDwellMs (also the emoji
+    /// grid's category tabs, which read KeyboardKeyDwellMs): 300–1500 ms.
     /// <para>
     /// The floor exists because both keyboard paths credit a silence of up to 150 ms as held gaze
     /// (<c>KeyboardViewModel.MaxContinuousSampleGapUs</c> for the key grid, which credits exactly

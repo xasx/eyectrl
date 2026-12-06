@@ -172,11 +172,16 @@ internal sealed class KeyboardCoordinator : CoordinatorBase
                 keyboard.LoadLayout(layout,
                     settings.Keyboard.KeySizeMultiplier,
                     settings.Dwell.KeyboardKeyDwellMs,
-                    settings.Dwell.KeyboardPredictionDwellMs,
+                    // F24: named so the two similarly-typed ints cannot be swapped silently;
+                    // KeyboardPredictionCompletionDwellTests.TheProductionLoadKeyboard_PassesTheCompletionDwell
+                    // checks both name/value pairs at this call.
+                    predictionDwellMs: settings.Dwell.KeyboardPredictionDwellMs,
                     settings.Dwell.DwellCooldownMs,
                     // F21's runtime fit cap: the owner's 1.75x is a no-op on 1920 DIP, and the
                     // 2.0x setting is reduced to the largest size at which every page fits.
-                    SystemParameters.WorkArea.Width);
+                    SystemParameters.WorkArea.Width,
+                    // F24: the longer look for a suggestion that completes a typed word.
+                    completionDwellMs: settings.Dwell.KeyboardCompletionDwellMs);
                 // E1 step 0a: name the layout on every shown/layout line — name, file hash, app version —
                 // so a before/after layout comparison groups the log by lv instead of by date. A reload
                 // (a settings apply, possibly switching ActiveLayout) re-stamps here.

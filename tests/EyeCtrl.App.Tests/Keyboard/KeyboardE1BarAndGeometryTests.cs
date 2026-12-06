@@ -161,7 +161,9 @@ public class KeyboardE1BarAndGeometryTests
 
             var pick = probe.Log.Of("pick").Single();
             Check.That(pick).StartsWith("KB-E1 pick slot=0 src=dict prefixlen=2 inslen=5 sincekey=-1 sincepick=-1 renderms=");
-            Check.That(pick).EndsWith(" visited=1");
+            // F24: the pick line now ends with the slot's effective dwell (this fixture omits the
+            // completion dwell, so a completion uses the prediction time).
+            Check.That(pick).EndsWith($" visited=1 dwellms={PredictionDwellMs}");
             var renderMs = int.Parse(pick.Split(' ').Single(p => p.StartsWith("renderms=", StringComparison.Ordinal))[9..]);
             Check.WithCustomMessage($"renderms={renderMs}: the dwell began after the 150 ms wait, so it cannot be less.")
                 .That(renderMs).IsStrictlyGreaterThan(100);
@@ -185,7 +187,7 @@ public class KeyboardE1BarAndGeometryTests
 
             var pick = probe.Log.Of("pick").Single();
             Check.That(pick).StartsWith("KB-E1 pick slot=1 src=dict ");
-            Check.That(pick).EndsWith(" visited=0");
+            Check.That(pick).EndsWith($" visited=0 dwellms={PredictionDwellMs}");
         }
         finally { probe.Dispose(); }
     }

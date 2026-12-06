@@ -26,7 +26,7 @@ public class LookTimeRowsOnTheDwellPageTests
         // Bars and windows
         "d_tool", "g_restart_notice", "av_backdrop_hide", "d_ts_tile",
         // Typing
-        "d_key", "d_pred",
+        "d_key", "d_pred", "d_comp",
         // Detection and timing
         "d_fix", "d_rad", "d_cooldown",
         // Drag, scroll and repeat

@@ -2150,6 +2150,14 @@
     "text": "Aktivator erscheint nach (ms)",
     "src": "3887e935"
   },
+  "settings.dwell.completion.description": {
+    "text": "Verweilzeit für eine Vorhersage, die ein angefangenes Wort ergänzt. Vorhersagen für das nächste Wort nutzen die Zeit unter „Vorhersagen (ms)“.",
+    "src": "14918eef"
+  },
+  "settings.dwell.completion.label": {
+    "text": "Wortergänzung (ms)",
+    "src": "824c189f"
+  },
   "settings.dwell.cooldown.description": {
     "text": "Wie lange jedes neue Verweilen nach einer Auslösung warten muss.",
     "src": "be61cb02"
@@ -2247,8 +2255,8 @@
     "src": "ba78963a"
   },
   "settings.dwell.prediction.description": {
-    "text": "Verweilzeit für die Vorhersagen über der Tastatur.",
-    "src": "2ee458f9"
+    "text": "Verweilzeit für Vorhersagen des nächsten Worts über der Tastatur. Vorhersagen, die ein angefangenes Wort ergänzen, nutzen die Zeit unter „Wortergänzung (ms)“.",
+    "src": "934f7414"
   },
   "settings.dwell.prediction.label": {
     "text": "Vorhersagen (ms)",

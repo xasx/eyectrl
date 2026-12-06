@@ -1751,6 +1751,12 @@
       "Reason": "F5: closed vocabulary names for audio session states, disconnect reasons and their unknown fallbacks; log-only, never shown."
     },
     {
+      "Path": "src/EyeCtrl.App/AudioKeepAlive.cs",
+      "Literal": "\"Keyboard keepalive: silent stream unavailable; key clicks continue on the unchanged winmm path.\"",
+      "Category": "log",
+      "Reason": "F22: the once-per-app-lifetime keep-alive failure note. Content-free (no device, no exception text); log-only, never shown, and the winmm click path is unchanged."
+    },
+    {
       "Path": "src/EyeCtrl.App/KeyboardSoundService.cs",
       "Literal": "$\"Keyboard click: requested={requested} played={played} failed={failed} skipped={skipped} \"",
       "Category": "log",
@@ -1764,15 +1770,33 @@
     },
     {
       "Path": "src/EyeCtrl.App/KeyboardSoundService.cs",
-      "Literal": "$\"late={late} maxlatems={maxLateMs}\"",
+      "Literal": "$\"late={late} maxlatems={maxLateMs} keepalive={keepAlive.ToLogValue()} kaopenms={keepAliveOpenMs}\"",
       "Category": "log",
-      "Reason": "F10: the hide line's start-latency fields (ints only), log-only, never shown."
+      "Reason": "F10/F22: the hide line's start-latency fields and F22's keepalive=on|off|failed plus kaopenms (ints and a closed token), log-only, never shown."
     },
     {
       "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
       "Literal": "\"Keyboard audio: \"",
       "Category": "log",
       "Reason": "F10: the snapshot line's prefix (the state details follow from FormatStateDetails), log-only, never shown."
+    },
+    {
+      "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
+      "Literal": "\"failed\"",
+      "Category": "log",
+      "Reason": "F22: the closed keep-alive token (on/off/failed) used only by the hide line; log-only, never shown."
+    },
+    {
+      "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
+      "Literal": "\"off\"",
+      "Category": "log",
+      "Reason": "F22: the closed keep-alive token (on/off/failed) used only by the hide line; log-only, never shown."
+    },
+    {
+      "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",
+      "Literal": "\"on\"",
+      "Category": "log",
+      "Reason": "F22: the closed keep-alive token (on/off/failed) used only by the hide line; log-only, never shown."
     },
     {
       "Path": "src/EyeCtrl.App/AudioSessionDiagnostics.cs",

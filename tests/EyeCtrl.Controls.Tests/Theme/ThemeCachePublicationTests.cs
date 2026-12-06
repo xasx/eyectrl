@@ -196,5 +196,6 @@ public class ThemeCachePublicationTests
         public override double FontSizeSubtitle => Values.FontSizeSubtitle;
         public override double FontSizeTitle => Values.FontSizeTitle;
         public override double FontSizeDisplay => Values.FontSizeDisplay;
+        public override double FontSizeStatusBadge => Values.FontSizeStatusBadge;
     }
 }

@@ -57,6 +57,7 @@ THEMES = {
         "FontSizeSubtitle":        "18",
         "FontSizeTitle":           "24",
         "FontSizeDisplay":         "34",
+        "FontSizeStatusBadge":     "20",
         "_core":              "#1A1A2E",
     },
     "Ember": {
@@ -98,6 +99,7 @@ THEMES = {
         "FontSizeSubtitle":        "18",
         "FontSizeTitle":           "24",
         "FontSizeDisplay":         "34",
+        "FontSizeStatusBadge":     "20",
         "_core":              "#211B14",
     },
     # Situational theme for glare, bright rooms or tired eyes — not an all-day
@@ -148,6 +150,7 @@ THEMES = {
         "FontSizeSubtitle":        "18",
         "FontSizeTitle":           "24",
         "FontSizeDisplay":         "34",
+        "FontSizeStatusBadge":     "20",
         "_core":              "#000000",
     },
     # First LIGHT theme: the hue family of Midnight's #1A1A2E surfaces, inverted to a
@@ -210,6 +213,7 @@ THEMES = {
         "FontSizeSubtitle":        "18",
         "FontSizeTitle":           "24",
         "FontSizeDisplay":         "34",
+        "FontSizeStatusBadge":     "20",
         "_core":              "#E7E8F0",
     },
 }
@@ -252,7 +256,7 @@ NON_COLOUR_TOKENS = {
     "CornerRadiusSmall", "CornerRadiusStandard", "CornerRadiusLarge", "CornerRadiusCircle",
     "FontFamilyStandard", "FontWeightMedium", "FontWeightStrong",
     "FontSizeBody", "FontSizeBodyLarge", "FontSizeSubtitle", "FontSizeTitle",
-    "FontSizeDisplay",
+    "FontSizeDisplay", "FontSizeStatusBadge",
 }
 
 # Worst realistic desktops behind a translucent overlay: a white document and a

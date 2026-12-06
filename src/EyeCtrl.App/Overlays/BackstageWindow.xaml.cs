@@ -1350,7 +1350,7 @@ public partial class BackstageWindow : OverlayWindow
         {
             Text = text,
             Foreground = accent ? Tokens.BrushAccent : Tokens.BrushTextPrimary,
-            FontSize = Tokens.FontSizeBody,
+            FontSize = Tokens.FontSizeStatusBadge,
             FontWeight = Tokens.FontWeightStrong,
             TextWrapping = TextWrapping.NoWrap,
         };

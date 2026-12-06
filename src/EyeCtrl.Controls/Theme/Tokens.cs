@@ -179,4 +179,6 @@ public static class Tokens
     public static double FontSizeTitle => Current.FontSizeTitle;
     /// <inheritdoc cref="ITheme.FontSizeDisplay"/>
     public static double FontSizeDisplay => Current.FontSizeDisplay;
+    /// <inheritdoc cref="ITheme.FontSizeStatusBadge"/>
+    public static double FontSizeStatusBadge => Current.FontSizeStatusBadge;
 }

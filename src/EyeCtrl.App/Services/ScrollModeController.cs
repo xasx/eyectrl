@@ -285,8 +285,16 @@ public class ScrollModeController : IDisposable
         _scrollOverlayWindow?.Close();
         _scrollOverlayWindow = null;
 
+        // The exit can run while the exit teardown has already closed the overlays (the same
+        // lifetime race Backstage's 2026-11-30 restart crashed on, T08): CursorVM.IsVisible still
+        // speaks for the view model, and Show() on a closed window throws InvalidOperationException
+        // out of the state-change handler. Name the window state; leave a closed ring alone.
         if (_context != null && _context.CursorVM.IsVisible)
-            _context.OverlayManager.CursorCircle.Show();
+        {
+            var cursorCircle = _context.OverlayManager.CursorCircle;
+            if (cursorCircle is not IOverlayWindowLifetime { IsClosed: true })
+                cursorCircle.Show();
+        }
 
         _scrollModeActive = false;
     }

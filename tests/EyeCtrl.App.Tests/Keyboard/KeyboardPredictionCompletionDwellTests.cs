@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -565,31 +566,35 @@ public class KeyboardPredictionCompletionDwellTests
     /// <summary>
     /// Source pin, the KeyboardFitCapTests model: KeyboardCoordinator.LoadKeyboard is the only
     /// production caller of LoadLayout, so a dwell setting that never reaches its own slot is a
-    /// slider that does nothing. Both slots are checked as exact <c>name: settings.Dwell.…</c>
-    /// pairs: the two values are positional <c>int</c>s of the same shape, so swapping the SETTINGS
-    /// while keeping the names still compiles and is invisible to a value-only check (review 02,
-    /// F1). The prediction slot must take the prediction setting, the completion slot the
-    /// completion setting.
+    /// slider that does nothing. The call is read comment-free (<see cref="SourceScanner.StripComments"/>)
+    /// and whitespace-free, so neither a commented-out argument (its pair text still inside the
+    /// comment) nor a line-break reformat can fool the pin. Both slots are then checked as exact
+    /// <c>name:settings.Dwell.…</c> pairs: the two values are positional <c>int</c>s of the same
+    /// shape, so swapping the SETTINGS while keeping the names still compiles and is invisible to a
+    /// value-only check. The prediction slot must take the prediction setting, the completion slot
+    /// the completion setting.
     /// </summary>
     [Fact]
     public void TheProductionLoadKeyboard_PassesTheCompletionDwell()
     {
-        var source = File.ReadAllText(Path.Combine(SourceScanner.RepoRoot().FullName,
-            "src", "EyeCtrl.App", "Services", "Coordinators", "KeyboardCoordinator.cs"));
+        var source = SourceScanner.StripComments(File.ReadAllText(Path.Combine(SourceScanner.RepoRoot().FullName,
+            "src", "EyeCtrl.App", "Services", "Coordinators", "KeyboardCoordinator.cs")));
         var start = source.IndexOf("public void LoadKeyboard(", StringComparison.Ordinal);
         var end = source.IndexOf("internal bool ReloadIfChanged(", StringComparison.Ordinal);
         Check.WithCustomMessage("The pin's own anchors moved: fix the pin.")
             .That(start >= 0 && end > start).IsTrue();
 
-        var body = source[start..end];
+        var body = Regex.Replace(source[start..end], @"\s+", string.Empty);
         Check.WithCustomMessage(
-                "LoadKeyboard must pass predictionDwellMs: settings.Dwell.KeyboardPredictionDwellMs: "
-                + "the prediction slot must take the prediction setting, not the completion one.")
-            .That(body).Contains("predictionDwellMs: settings.Dwell.KeyboardPredictionDwellMs");
+                "The comment-free, whitespace-free LoadKeyboard call does not contain "
+                + "'predictionDwellMs:settings.Dwell.KeyboardPredictionDwellMs': the prediction slot "
+                + "must take the prediction setting, not the completion one.")
+            .That(body).Contains("predictionDwellMs:settings.Dwell.KeyboardPredictionDwellMs");
         Check.WithCustomMessage(
-                "LoadKeyboard must pass completionDwellMs: settings.Dwell.KeyboardCompletionDwellMs: "
-                + "otherwise the Word Completion slider never reaches the prediction bar.")
-            .That(body).Contains("completionDwellMs: settings.Dwell.KeyboardCompletionDwellMs");
+                "The comment-free, whitespace-free LoadKeyboard call does not contain "
+                + "'completionDwellMs:settings.Dwell.KeyboardCompletionDwellMs': otherwise the Word "
+                + "Completion slider never reaches the prediction bar.")
+            .That(body).Contains("completionDwellMs:settings.Dwell.KeyboardCompletionDwellMs");
     }
 
     [StaFact]

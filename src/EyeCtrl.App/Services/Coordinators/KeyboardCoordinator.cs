@@ -172,8 +172,9 @@ internal sealed class KeyboardCoordinator : CoordinatorBase
                 keyboard.LoadLayout(layout,
                     settings.Keyboard.KeySizeMultiplier,
                     settings.Dwell.KeyboardKeyDwellMs,
-                    // F24: named so the two similarly-typed ints cannot be swapped silently; the
-                    // source pin below checks both name/value pairs at this call.
+                    // F24: named so the two similarly-typed ints cannot be swapped silently;
+                    // KeyboardPredictionCompletionDwellTests.TheProductionLoadKeyboard_PassesTheCompletionDwell
+                    // checks both name/value pairs at this call.
                     predictionDwellMs: settings.Dwell.KeyboardPredictionDwellMs,
                     settings.Dwell.DwellCooldownMs,
                     // F21's runtime fit cap: the owner's 1.75x is a no-op on 1920 DIP, and the

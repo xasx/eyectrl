@@ -138,24 +138,37 @@ using EyeCtrl.App.Services;
 /// restore site actually USES it.</b> A plain <c>CursorCircle.Show()</c> grep UNDERCOUNTS: a call site
 /// that aliases <c>OverlayManager.CursorCircle</c> — to a local, <c>var cursorCircle = ...;</c> then
 /// <c>cursorCircle.Show();</c> lines or even methods later, <b>or to a FIELD injected through the
-/// constructor</b>, as <c>ProbeHost</c> does — never shows up under that string. ⚠️ <b>The alias may be
-/// a field, not only a local: a census that follows locals alone still undercounts</b>, and that
-/// narrower wording in an earlier revision of this comment was itself challenged by a second reader
-/// within the hour. That is why the census below was built from every <c>.Show()</c> call on a
+/// constructor</b>, as <c>ProbeHost</c> does — never shows up under that string.
+/// That is why the census below was built from every <c>.Show()</c> call on a
 /// <c>CursorCircle</c>-typed reference — direct, local-aliased or field-aliased — not from a grep for
 /// the member-access text. <b>The reproducible search space, measured at <c>150b73b4</c>: every
 /// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such calls — seven on a reference spelled
 /// <c>cursorCircle</c> (six locals and one METHOD PARAMETER, <c>App.xaml.cs:1087</c>) and one on the
-/// field <c>_cursorCircle</c> — against declarations found by scanning for the
-/// <c>ICursorCircleOverlay</c>/<c>CursorCircleWindow</c> TYPE, not for a name.</b> ⚠️ <b>Do not read
-/// that breakdown as the taxonomy: the binding kind is exactly what keeps being too narrow.</b> An
-/// earlier revision said "aliased to a local" and missed the field; its replacement said "local or
-/// field" and missed the parameter. <b>Scan for the TYPE — that is the only formulation that has not
-/// yet been found wanting.</b> 📌 A type scan finds NINE references, not eight: the ninth is
-/// <c>BlockedInputCoordinator.cs:28</c>, a second constructor-injected field (<c>:58</c>, wired at
-/// <c>EventCoordinator.cs:372</c>) that calls only <c>SetBlocked</c> (<c>:103</c>, <c>:177</c>) and
-/// never <c>.Show()</c> — correctly absent from a <c>.Show()</c> census, named here so that EIGHT is
-/// reproducible rather than merely trusted.
+/// field <c>_cursorCircle</c>.</b>
+/// <para>
+/// ⛔ <b>THE REPRODUCIBLE METHOD IS CALL-SITE-FIRST, and every declaration-side rule tried so far has
+/// had a gap.</b> ▶ <b>Enumerate every <c>.Show(</c> call in <c>src/</c> and classify each receiver by
+/// type.</b> That is the only scan that cannot undercount, because every call necessarily appears in
+/// it; a <c>CursorCircle</c> member grep is then a cross-check that bounds the alias set from above.
+/// ⚠️ <b>Do NOT reach for a declaration-side rule — the binding kind is what keeps being too
+/// narrow.</b> "Aliased to a local" missed the field. "Local or field" missed the method parameter.
+/// And <b>"scan for the TYPE" — which replaced both — misses every local, because all eight
+/// <c>cursorCircle</c> locals are <c>var</c>-declared, so the type name never appears at their
+/// declaration</b>: a grep for <c>ICursorCircleOverlay</c>/<c>CursorCircleWindow</c> returns
+/// parameters, fields, properties and doc comments, and not one of the aliases this census exists to
+/// surface. A type scan is useful only as a type-AWARE find-references (Roslyn or an IDE), never as a
+/// grep. <b>Three formulations, three gaps, all on the declaration side — which is the reason to start
+/// from the calls.</b>
+/// </para>
+/// <para>
+/// 📌 One reference a reader will meet and should not mistake for an oversight:
+/// <c>BlockedInputCoordinator.cs:28</c>, a second constructor-injected <see cref="ICursorCircleOverlay"/>
+/// field (parameter <c>:49</c>, constructed at <c>App.xaml.cs:438</c> with the ring passed at
+/// <c>:442</c>). It calls only <c>SetBlocked</c> (<c>:103</c>, <c>:177</c>) and never <c>.Show()</c>,
+/// so it is correctly absent from a <c>.Show()</c> census. ⚠️ <b>Deliberately named without a count</b>
+/// — "N references" conflates units (call sites vs. declarations vs. find-all-references hits) and the
+/// two previous attempts at such a number were both wrong. Naming the site does the job a count was
+/// reaching for.
 /// <b>Re-derived after D7
 /// merged, measured at commit <c>150b73b4</c> — re-derive before trusting these line numbers, and
 /// locate each site by its content, not by the number it had here.</b> There are now THREE

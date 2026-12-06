@@ -76,10 +76,10 @@ public class NumberFormatScanTests
     internal static readonly (string File, string Literal, string Reason)[] InvariantDiagnostics =
     [
         ("src/EyeCtrl.App/Services/ToolbarAutoHideController.cs",
-            "$\"raw gaze inside the summon margin band for 100+ ms (raw y={sample.Y:F0}, x={sample.X:F0}, margin={_timings.OffScreenMarginPx:F0}) — short of the summon threshold\"",
+            "$\"raw gaze inside the summon margin band for 100+ ms (raw y={sample.Y:F0}, x={sample.X:F0}, margin={startDepth:F0}) — short of the summon threshold\"",
             "a Diag() line — diagnostics, never screen text"),
         ("src/EyeCtrl.App/Services/ToolbarAutoHideController.cs",
-            "$\"summon run started (raw y={sample.Y:F0}, x={sample.X:F0}, margin={_timings.OffScreenMarginPx:F0})\"",
+            "$\"summon run started (raw y={sample.Y:F0}, x={sample.X:F0}, margin={_summonRunDepthPx:F0}{(_summonRunBeside ? \", beside the toolbar\" : \"\")})\"",
             "a Diag() line — diagnostics, never screen text"),
         ("src/EyeCtrl.App/Services/ToolbarAutoHideController.cs",
             "$\"summon run reset after {(timestampUs - runStart) / 1000} ms (raw y={sample.Y:F0}, x={sample.X:F0})\"",

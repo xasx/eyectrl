@@ -121,6 +121,138 @@ public class ToolbarSummonSettingsTests
         finally { File.Delete(path); }
     }
 
+    // ── D5b: the side rule's margin and depth ──
+
+    [Fact]
+    public void TheSideDefaults_AreTheOwnersPick_AndValidate()
+    {
+        var dwell = new DwellSettings();
+
+        Check.That(dwell.ToolbarSummonSideMarginPx).IsEqualTo(300);
+        Check.That(dwell.ToolbarSummonSideDepthPx).IsEqualTo(100);
+        Check.That(dwell.Validate()).IsEmpty();
+    }
+
+    [Theory]
+    [InlineData(0, 20)]
+    [InlineData(4000, 200)]
+    public void TheSideRangeEnds_AreAccepted(int margin, int depth)
+    {
+        var s = new DwellSettings { ToolbarSummonSideMarginPx = margin, ToolbarSummonSideDepthPx = depth };
+
+        Check.That(s.Validate()).IsEmpty();
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(4001)]
+    public void SideMargin_OutOfRange_IsRejected_AndLeavesTheDefault(int value)
+    {
+        var s = new DwellSettings();
+
+        Check.ThatCode(() => s.ToolbarSummonSideMarginPx = value).Throws<ArgumentOutOfRangeException>();
+        Check.That(s.ToolbarSummonSideMarginPx).IsEqualTo(300);
+    }
+
+    [Theory]
+    [InlineData(19)]
+    [InlineData(201)]
+    public void SideDepth_OutOfRange_IsRejected_AndLeavesTheDefault(int value)
+    {
+        var s = new DwellSettings();
+
+        Check.ThatCode(() => s.ToolbarSummonSideDepthPx = value).Throws<ArgumentOutOfRangeException>();
+        Check.That(s.ToolbarSummonSideDepthPx).IsEqualTo(100);
+    }
+
+    [Theory]
+    [InlineData("_toolbarSummonSideMarginPx", nameof(DwellSettings.ToolbarSummonSideMarginPx))]
+    [InlineData("_toolbarSummonSideDepthPx", nameof(DwellSettings.ToolbarSummonSideDepthPx))]
+    public void Validate_FlagsASideValueLoadedAroundTheGuard(string field, string property)
+    {
+        var s = new DwellSettings();
+        typeof(DwellSettings).GetField(field,
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(s, -5);
+
+        Check.That(s.Validate()).HasElementThatMatches(e => e.Contains(property));
+    }
+
+    [Fact]
+    public void AnOldFileWithoutTheSideKeys_LoadsTheDefaults_AndKeepsTunedSummonValues()
+    {
+        var (loaded, path) = LoadFile("\"toolbarSummonDepthPx\": 70, \"toolbarButtonDwellMs\": 650");
+        try
+        {
+            Check.That(loaded.Dwell.ToolbarSummonDepthPx).IsEqualTo(70);
+            Check.That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+            Check.That(loaded.Dwell.ToolbarSummonSideMarginPx).IsEqualTo(300);
+            Check.That(loaded.Dwell.ToolbarSummonSideDepthPx).IsEqualTo(100);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("toolbarSummonSideMarginPx", -50, 0)]
+    [InlineData("toolbarSummonSideMarginPx", 99999, 4000)]
+    [InlineData("toolbarSummonSideDepthPx", 5, 20)]
+    [InlineData("toolbarSummonSideDepthPx", 5000, 200)]
+    public void AnOutOfRangeSideValue_LoadsClamped(string key, int fileValue, int expected)
+    {
+        var (loaded, path) = LoadFile($"\"{key}\": {fileValue}, \"toolbarButtonDwellMs\": 650");
+        try
+        {
+            var actual = key == "toolbarSummonSideMarginPx"
+                ? loaded.Dwell.ToolbarSummonSideMarginPx
+                : loaded.Dwell.ToolbarSummonSideDepthPx;
+            Check.That(actual).IsEqualTo(expected);
+            Check.That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void TwoOutOfRangeSideKeys_ClampWithoutCostingTheSectionsOtherTunedValues()
+    {
+        // Two faults in one section, so the per-setting repair cannot hide a missing clamp (the D5
+        // R2-1 shape). 650 / 1200 are non-default sentinels, asserted FIRST. Mutation: drop either
+        // side key from ToolbarSummonKeys → RED.
+        var (loaded, path) = LoadFile(
+            "\"toolbarSummonSideMarginPx\": 99999, \"toolbarSummonSideDepthPx\": 5, \"toolbarButtonDwellMs\": 650, \"resumeDwellMs\": 1200");
+        try
+        {
+            Check.WithCustomMessage("NEIGHBOUR toolbarButtonDwellMs lost: the dwell section reverted to defaults")
+                .That(loaded.Dwell.ToolbarButtonDwellMs).IsEqualTo(650);
+            Check.WithCustomMessage("NEIGHBOUR resumeDwellMs lost: the dwell section reverted to defaults")
+                .That(loaded.Dwell.ResumeDwellMs).IsEqualTo(1200);
+            Check.WithCustomMessage("NEIGHBOUR toolbar.size lost: the whole file reverted to defaults")
+                .That(loaded.Toolbar.Size).IsEqualTo(90.0);
+
+            Check.That(loaded.Dwell.ToolbarSummonSideMarginPx).IsEqualTo(4000);
+            Check.That(loaded.Dwell.ToolbarSummonSideDepthPx).IsEqualTo(20);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void TheSideValues_RoundTripThroughTheFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_summon_side_rt_{Guid.NewGuid()}.json");
+        try
+        {
+            var settings = new EyeCtrlSettings();
+            settings.Dwell.ToolbarSummonSideMarginPx = 450;
+            settings.Dwell.ToolbarSummonSideDepthPx = 130;
+            new SettingsService(path).Save(settings);
+
+            var loaded = new SettingsService(path).Load();
+
+            Check.That(loaded.Dwell.ToolbarSummonSideMarginPx).IsEqualTo(450);
+            Check.That(loaded.Dwell.ToolbarSummonSideDepthPx).IsEqualTo(130);
+        }
+        finally { File.Delete(path); }
+    }
+
     // ── Clamp on load (D5 fixup-01; install support's #406 finding applied to D5) ──
     //
     // The three properties have throwing setter guards; without a raw-JSON clamp an out-of-range

@@ -19,7 +19,8 @@ public sealed class ToolbarAutoHideController
     /// runs on the gaze thread. One record, like <see cref="Geometry"/>, because a half-applied
     /// set (a new dwell against an old depth) would be a summon band nobody configured.
     /// </summary>
-    private sealed record Timings(long HideDelayUs, long SummonDelayUs, double OffScreenMarginPx);
+    private sealed record Timings(long HideDelayUs, long SummonDelayUs, double OffScreenMarginPx,
+        double SideMarginPx, double SideDepthPx);
 
     private volatile Timings _timings;   // hide: run of "gaze off toolbar"; summon: run of "gaze past docked edge"
 
@@ -208,6 +209,11 @@ public sealed class ToolbarAutoHideController
     // on the threshold transition and by nothing else.
     private bool _summonStartLogged;
 
+    // What the live run's START sample was judged against (D5b), for its log line: the line is
+    // written 100 ms later, when the gaze may be elsewhere along the edge. Gaze-thread only.
+    private double _summonRunDepthPx;
+    private bool _summonRunBeside;
+
     // The summon margin band (past the screen edge, short of the summon threshold — see
     // IsInsideSummonMarginBand). Entry is logged only after the band has held for the same 100 ms
     // the run lines use, so flicker at the threshold logs nothing; invalid samples freeze the band
@@ -238,13 +244,16 @@ public sealed class ToolbarAutoHideController
     public ToolbarAutoHideController(bool enabled, string edge, double screenW, double screenH,
         PhysicalRect toolbarRect, int hideDelayMs, int summonDelayMs, double offScreenMarginPx,
         Func<bool>? calibrationActive = null,
-        Func<PhysicalPoint, PhysicalPoint>? toScreen = null)
+        Func<PhysicalPoint, PhysicalPoint>? toScreen = null,
+        double sideMarginPx = 0,
+        double sideDepthPx = 0)
     {
         _enabled = enabled;
         _edge = edge;
         _edgeKey = edge.ToLowerInvariant();
         _geometry = new Geometry(screenW, screenH, toolbarRect);
-        _timings = new Timings(hideDelayMs * 1000L, summonDelayMs * 1000L, offScreenMarginPx);
+        _timings = new Timings(hideDelayMs * 1000L, summonDelayMs * 1000L, offScreenMarginPx,
+            sideMarginPx, sideDepthPx);
         _calibrationActive = calibrationActive;
         _toScreen = toScreen;
     }
@@ -401,7 +410,22 @@ public sealed class ToolbarAutoHideController
     /// the new dwell, which is the only sane reading of "the dwell is now 600 ms".
     /// </summary>
     public void UpdateTimings(int hideDelayMs, int summonDelayMs, double offScreenMarginPx) =>
-        _timings = new Timings(hideDelayMs * 1000L, summonDelayMs * 1000L, offScreenMarginPx);
+        _timings = _timings with
+        {
+            HideDelayUs = hideDelayMs * 1000L,
+            SummonDelayUs = summonDelayMs * 1000L,
+            OffScreenMarginPx = offScreenMarginPx,
+        };
+
+    /// <summary>
+    /// Applies the side rule (D5b): the toolbar's span is its rectangle plus
+    /// <paramref name="sideMarginPx"/> at each end along the docked edge, and a summon run starting
+    /// beside that span must reach <paramref name="sideDepthPx"/> past the edge. A side depth at or
+    /// below the summon depth is no rule at all. Takes effect from the next sample; a live run is
+    /// not re-judged, because the rule only decides where a run STARTS.
+    /// </summary>
+    public void UpdateSideSummon(double sideMarginPx, double sideDepthPx) =>
+        _timings = _timings with { SideMarginPx = sideMarginPx, SideDepthPx = sideDepthPx };
 
     /// <summary>Refreshes the active docked edge (call when DockedEdge changes in settings).</summary>
     public void UpdateEdge(string edge)
@@ -540,14 +564,19 @@ public sealed class ToolbarAutoHideController
                 }
                 _lastValidHiddenUs = timestampUs;
 
+                // The depth a run starting at THIS sample must reach: the summon depth, or the deeper
+                // side depth beside the toolbar's span (D5b).
+                var startDepth = StartDepthPx(sample, out var beside);
+
                 // The summon margin band: past the screen edge but short of the summon threshold
-                // (top: -50 ≤ raw y < 0). This is where a user summaring too shallowly sits — the
-                // state the log previously could not distinguish from not trying at all. Entry is
-                // logged only after the band has held 100 ms, exit only if entry logged, and
-                // invalid samples freeze the band state (a blink while hovering is not a leave).
+                // (top: -50 ≤ raw y < 0; -100 beside the toolbar). This is where a user summaring too
+                // shallowly sits — the state the log previously could not distinguish from not trying
+                // at all. Entry is logged only after the band has held 100 ms, exit only if entry
+                // logged, and invalid samples freeze the band state (a blink while hovering is not a
+                // leave).
                 if (sample.IsValid)
                 {
-                    var inBand = IsInsideSummonMarginBand(sample);
+                    var inBand = IsInsideSummonMarginBand(sample, startDepth);
                     if (inBand)
                     {
                         _marginBandSinceUs ??= timestampUs;
@@ -559,7 +588,7 @@ public sealed class ToolbarAutoHideController
                             _marginBandLogged = true;
                             Diag(string.Create(
                                 System.Globalization.CultureInfo.InvariantCulture,
-                                $"raw gaze inside the summon margin band for 100+ ms (raw y={sample.Y:F0}, x={sample.X:F0}, margin={_timings.OffScreenMarginPx:F0}) — short of the summon threshold"));
+                                $"raw gaze inside the summon margin band for 100+ ms (raw y={sample.Y:F0}, x={sample.X:F0}, margin={startDepth:F0}) — short of the summon threshold"));
                         }
                     }
                     else if (_marginBandSinceUs is not null)
@@ -585,8 +614,13 @@ public sealed class ToolbarAutoHideController
                 //   - ClearReturnMarginPx or more on screen: clearly back; the run ENDS.
                 // Progress is the time spent advancing, counted over an interval only when both its
                 // samples advance (a dip costs its whole interval, never gains).
-                var pastEdge = IsPastDockedEdge(sample);
                 var runStart = Volatile.Read(ref _summonRunUs);
+                // The side depth only decides where a run STARTS; a live run is judged against the
+                // summon depth and the inner line wherever the gaze goes along the edge. (For a live
+                // run the depth passed here cannot change the outcome: anything past either depth is
+                // already past the inner line, so the choice below states intent only.)
+                var pastEdge = IsPastDockedEdge(sample,
+                    runStart == Unseeded ? startDepth : _timings.OffScreenMarginPx);
 
                 var keep = pastEdge;
                 var advancing = IsAdvancing(sample);   // the inner line is min(cap, depth), so past-the-depth always advances
@@ -615,6 +649,8 @@ public sealed class ToolbarAutoHideController
                         _summonPrevOffScreen = true;       // the start sample is past the edge
                         _summonFrozenSinceUs = Unseeded;
                         _summonStartLogged = false;
+                        _summonRunDepthPx = startDepth;
+                        _summonRunBeside = beside;
                     }
                     else
                     {
@@ -651,7 +687,7 @@ public sealed class ToolbarAutoHideController
                         _summonStartLogged = true;
                         Diag(string.Create(
                             System.Globalization.CultureInfo.InvariantCulture,
-                            $"summon run started (raw y={sample.Y:F0}, x={sample.X:F0}, margin={_timings.OffScreenMarginPx:F0})"));
+                            $"summon run started (raw y={sample.Y:F0}, x={sample.X:F0}, margin={_summonRunDepthPx:F0}{(_summonRunBeside ? ", beside the toolbar" : "")})"));
                     }
                 }
                 else
@@ -706,10 +742,9 @@ public sealed class ToolbarAutoHideController
     // calibration-offset away from where the toolbar visually ends. Small in practice — Load rejects
     // any transform that deviates far from identity — but it is the same class of mismatch Fix 4
     // removed from the rect test, not an absence of one.
-    private bool IsPastDockedEdge(GazePoint s)
+    private bool IsPastDockedEdge(GazePoint s, double margin)
     {
         if (!s.IsValid) return false; // invalid samples never summon (per spec)
-        var margin = _timings.OffScreenMarginPx;
 
         // One read of the geometry, so both branches of the switch and any future multi-axis test
         // are judged against the same screen. Two reads could straddle a display change.
@@ -722,6 +757,45 @@ public sealed class ToolbarAutoHideController
             "right"  => s.X > g.ScreenW + margin,
             _        => false, // unknown/malformed edge never summons (defensive)
         };
+    }
+
+    /// <summary>
+    /// How far past the docked edge a summon run starting at this sample must reach (D5b, owner's
+    /// pick I1): the summon depth within the toolbar's span along that edge, the side depth beside
+    /// it (<paramref name="beside"/>), and never shallower than the summon depth.
+    /// <para>
+    /// WHILE PAUSED there is no side rule: the whole edge keeps the summon depth. The edge summon is
+    /// a gaze way out of Paused and the pause strip marks the whole edge; a false summon while
+    /// paused is harmless, a missed one is not.
+    /// </para>
+    /// <para>
+    /// WHY: the 30.11 sitting's false summons all began beside the toolbar, where the browser's tabs
+    /// are; the tracker reads that top row 25-45 px above the screen, so plain reading crossed the
+    /// 50 px line. 23 of the 25 summons the owner then used began inside the span.
+    /// </para>
+    /// <para>
+    /// The span test reads the raw sample against the toolbar rect, the same raw-versus-screen
+    /// mismatch <see cref="IsPastDockedEdge"/> names; a 300 px margin dwarfs it. An unmeasured
+    /// (empty) rect means no side rule: the toolbar must not get harder to reach exactly when its
+    /// place is unknown.
+    /// </para>
+    /// </summary>
+    private double StartDepthPx(GazePoint s, out bool beside)
+    {
+        var t = _timings;
+        beside = false;
+        if (_paused || t.SideDepthPx <= t.OffScreenMarginPx) return t.OffScreenMarginPx;
+
+        var rect = _geometry.ToolbarRect;
+        if (rect.Width <= 0 || rect.Height <= 0) return t.OffScreenMarginPx;
+
+        beside = _edgeKey switch
+        {
+            "top" or "bottom" => s.X < rect.X - t.SideMarginPx || s.X > rect.X + rect.Width + t.SideMarginPx,
+            "left" or "right" => s.Y < rect.Y - t.SideMarginPx || s.Y > rect.Y + rect.Height + t.SideMarginPx,
+            _ => false,
+        };
+        return beside ? t.SideDepthPx : t.OffScreenMarginPx;
     }
 
     // Past the screen edge (by AdvanceInsetPx), whatever the summon depth: the zone where a live
@@ -760,13 +834,13 @@ public sealed class ToolbarAutoHideController
     }
 
     // Same raw-coordinate domain and one-geometry-read discipline as IsPastDockedEdge: the band
-    // between the screen edge and the summon threshold (top: -50 ≤ raw y < 0). Only the Hidden
-    // case consults it, for the persist-gated margin-band line.
-    private bool IsInsideSummonMarginBand(GazePoint s)
+    // between the screen edge and the summon threshold (top: -depth ≤ raw y < 0, where the depth is
+    // the one a run would have to reach to start here). Only the Hidden case consults it, for the
+    // persist-gated margin-band line.
+    private bool IsInsideSummonMarginBand(GazePoint s, double margin)
     {
         if (!s.IsValid) return false;
         var g = _geometry;
-        var margin = _timings.OffScreenMarginPx;
         return _edgeKey switch
         {
             "top"    => s.Y < 0 && s.Y >= -margin,

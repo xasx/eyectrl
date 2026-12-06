@@ -41,7 +41,7 @@ public class SettingsDwellRangeEqualityTests
 
     public static TheoryData<string> Cases() => new()
     {
-        "d_fix", "d_act", "d_act_show", "d_menu", "d_ManualSelection", "d_tool", "d_ts_tile", "d_tool_autohide", "d_tool_summon", "d_tool_summon_depth", "d_key", "d_pred", "d_rad",
+        "d_fix", "d_act", "d_act_show", "d_menu", "d_ManualSelection", "d_tool", "d_ts_tile", "d_tool_autohide", "d_tool_summon", "d_tool_summon_depth", "d_key", "d_pred", "d_comp", "d_rad",
         "d_cooldown", "d_resume", "d_manual_side", "av_drag_release", "av_drag_right_edge",
         "av_scroll_stop", "av_backdrop_hide", "av_repeat_stop", "ec_banner_dwell",
         "g_restart_notice",
@@ -74,6 +74,9 @@ public class SettingsDwellRangeEqualityTests
             s => s.Dwell.KeyboardKeyDwellMs, (s, v) => s.Dwell.KeyboardKeyDwellMs = (int)v),
         "d_pred" => new("Dwell", id, 300, 1500,
             s => s.Dwell.KeyboardPredictionDwellMs, (s, v) => s.Dwell.KeyboardPredictionDwellMs = (int)v),
+        // F24: the completion look shares the keyboard family's guard.
+        "d_comp" => new("Dwell", id, 300, 1500,
+            s => s.Dwell.KeyboardCompletionDwellMs, (s, v) => s.Dwell.KeyboardCompletionDwellMs = (int)v),
         "d_rad" => new("Dwell", id, 10, 200,
             s => s.Dwell.FixationRadiusPixels, (s, v) => s.Dwell.FixationRadiusPixels = v),
         "d_cooldown" => new("Dwell", id, 100, 5000,

@@ -652,13 +652,13 @@ public class KeyboardCoordinatorTests
     // The writers now delegate to internal seams that tests drive; the event lambda's and the
     // handlers' remaining lines touch the real KeyboardWindow and stay source-pinned below.
 
-    /// <summary>Builds the 17-term record directly — every test pins the terms it cares about
+    /// <summary>Builds the 18-term record directly — every test pins the terms it cares about
     /// and takes defaults for the rest.</summary>
     private static KeyboardStackSnapshot Snap(
         string layout = "QWERTY", string modelId = "pred_test_model",
         bool onDisk = true, ModelVerificationOutcome verification = ModelVerificationOutcome.NotYetVerified) =>
         new(layout, 1.0, true, "en", "Bottom", 0, true, true, 30, true,
-            modelId, false, 800, 800, 400, onDisk, verification);
+            modelId, false, 800, 800, 800, 400, onDisk, verification);
 
     [Fact]
     public void PatchSnapshotWithSwappedVerdict_MovesOnlyTheVerdictTerm_OfTheMatchingModel()

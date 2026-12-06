@@ -18,6 +18,7 @@ public sealed record KeyboardStackSnapshot(
     bool PreferGPU,
     int KeyboardKeyDwellMs,
     int KeyboardPredictionDwellMs,
+    int KeyboardCompletionDwellMs,
     int DwellCooldownMs,
     bool ActiveModelOnDisk,
     ModelVerificationOutcome ActiveModelVerification)
@@ -75,6 +76,7 @@ public sealed record KeyboardStackSnapshot(
         s.Keyboard.PreferGPU,
         s.Dwell.KeyboardKeyDwellMs,
         s.Dwell.KeyboardPredictionDwellMs,
+        s.Dwell.KeyboardCompletionDwellMs,
         s.Dwell.DwellCooldownMs,
         IsActiveModelOnDisk(s, models),
         ActiveModelVerificationOf(s, models));

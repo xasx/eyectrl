@@ -203,10 +203,11 @@ public class KeyboardE1RecorderTests
         recorder.RecordKey(Key(KeyE1.Letter));
         clock.Ms = 1200;
 
-        recorder.RecordPick(slot: 2, "pair", prefixLength: 3, insertedLength: 9, renderToDwellMs: 640, slotsVisited: 1);
+        recorder.RecordPick(slot: 2, "pair", prefixLength: 3, insertedLength: 9, renderToDwellMs: 640, slotsVisited: 1,
+            effectiveDwellMs: 700);
 
         Check.That(log.Lines[1]).IsEqualTo(
-            "KB-E1 pick slot=2 src=pair prefixlen=3 inslen=9 sincekey=1200 sincepick=-1 renderms=640 visited=1");
+            "KB-E1 pick slot=2 src=pair prefixlen=3 inslen=9 sincekey=1200 sincepick=-1 renderms=640 visited=1 dwellms=700");
     }
 
     [Fact]

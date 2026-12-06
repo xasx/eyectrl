@@ -119,6 +119,14 @@ public partial class KeyboardWindow : OverlayWindow
     // MaxSuggestions equal slots, so no suggestion can ever resize the keyboard.
     private double _keyGridWidth;
     private int _predictionDwellMs;
+    // F24: the completion look (DwellSettings.KeyboardCompletionDwellMs). 0 = no separate
+    // completion time, so a completion uses _predictionDwellMs — the pre-F24 behaviour and what
+    // a test that does not pass the new LoadLayout argument gets. The base actually used is
+    // max(completion, prediction), so a completion is never quicker than a next-word suggestion;
+    // see DwellSettings.KeyboardCompletionDwellMs for why. The value is read when a slot target
+    // is (re)registered, and every render clears the targets, so the dwell follows the bar's
+    // prefix state from the next geometry pass (the F24 state-switch rule).
+    private int _completionDwellMs;
     private string _screenEdge = "bottom";
     // Toolbar occupancy for the yield (spec B3 #6): when the toolbar is on screen at this
     // keyboard's edge, RepositionOnScreen shifts the window by its extent toward center.
@@ -357,8 +365,13 @@ public partial class KeyboardWindow : OverlayWindow
     /// (never per page — a page-dependent size would move the keys at a page switch, D13). Null
     /// leaves the requested size untouched; tests use that to measure fixed geometry.
     /// </param>
+    /// <param name="completionDwellMs">
+    /// F24: the completion look (<c>DwellSettings.KeyboardCompletionDwellMs</c>). 0 keeps the
+    /// pre-F24 behaviour — a completion uses <paramref name="predictionDwellMs"/> — which is what
+    /// the tests that predate the distinction pass by omitting it.
+    /// </param>
     public void LoadLayout(KeyboardLayout layout, double keySizeMultiplier, int keyDwellMs, int predictionDwellMs, int cooldownMs,
-        double? workAreaWidthDip = null)
+        double? workAreaWidthDip = null, int completionDwellMs = 0)
     {
         _layout = layout;
         _keySize = BaseKeySize * keySizeMultiplier;
@@ -374,6 +387,7 @@ public partial class KeyboardWindow : OverlayWindow
             }
         }
         _predictionDwellMs = predictionDwellMs;
+        _completionDwellMs = completionDwellMs;
         ResetPredictionRearm();
 
         _predictionDwellDetector.SetCooldown(cooldownMs);
@@ -1257,6 +1271,28 @@ public partial class KeyboardWindow : OverlayWindow
         }
     }
 
+    /// <summary>
+    /// F24's per-bar dwell state, read when a slot target is (re)registered: a bar showing at
+    /// least one typed letter of the current word is a COMPLETION bar (E1's <c>prefixlen ≥ 1</c>)
+    /// and its slots use the completion dwell; with nothing typed — at the start, after a Space,
+    /// after a pick (the F7 chain) — they use the prediction dwell. <c>max</c> keeps a completion
+    /// never quicker than a next-word suggestion whatever the two settings say.
+    /// <para>
+    /// The state-switch rule is deliberately the SIMPLE one: a render clears every slot target
+    /// (UpdatePredictions), so the next geometry pass registers every slot with the dwell for the
+    /// NEW prefix state. A look already in progress at the switch restarts with the new dwell; it
+    /// cannot fire early, because its old target — and its elapsed clock — no longer exists. The
+    /// F23 study is why that is acceptable: mid-word renders happen while the gaze is on a key,
+    /// not on the slot, so the reset costs no measured look.
+    /// </para>
+    /// </summary>
+    private int PredictionSlotDwellMs()
+    {
+        var typedLetters = _viewModel?.CurrentInput.Length ?? 0;
+        if (typedLetters == 0) return _predictionDwellMs;
+        return _completionDwellMs > 0 ? Math.Max(_completionDwellMs, _predictionDwellMs) : _predictionDwellMs;
+    }
+
     private void UpdatePredictionTargetPositions()
     {
         // Only the FILLED slots are dwellable. Placeholder cells sit after them and register
@@ -1271,6 +1307,11 @@ public partial class KeyboardWindow : OverlayWindow
         // including one where every iteration bailed — the radius-0 targets from unarranged cells
         // and the five targets stacked at screen (0,0) from a source-less pass were permanent,
         // because the else-branch only rebases geometry it was given and can never repair it.
+        //
+        // F24: the dwell is chosen once per pass from the bar's CURRENT prefix state. Every
+        // render has already cleared the targets, so a prefix change re-registers with the new
+        // dwell and an in-progress look restarts instead of firing early (the pinned rule).
+        var slotDwellMs = PredictionSlotDwellMs();
         for (int i = 0; i < cells; i++)
         {
             if (_renderedPredictions[i] is null)
@@ -1290,7 +1331,7 @@ public partial class KeyboardWindow : OverlayWindow
             if (_registeredPredictionSlots.Add(i))
                 // The cell's own rectangle. The circumscribed circle this replaces was ~4x the
                 // cell's area and its overhang reached into the margins and the key grid.
-                _predictionDwellDetector.AddTarget(new DwellTarget(predId, cellRect, _predictionDwellMs));
+                _predictionDwellDetector.AddTarget(new DwellTarget(predId, cellRect, slotDwellMs));
             else
                 // RebaseTarget, NOT UpdateTargetCenter: the latter writes only Center, and
                 // HitTest ignores Center once Bounds is set — a silent no-op here that would
@@ -1894,8 +1935,17 @@ public partial class KeyboardWindow : OverlayWindow
             var renderToDwellMs = dwellStart == long.MinValue || _barRenderedMs == long.MinValue
                 ? -1 : (int)Math.Max(0, dwellStart - _barRenderedMs);
             var visited = System.Numerics.BitOperations.PopCount((uint)(_slotsVisitedMask & ~(1 << index)));
+            // F24: the slot's EFFECTIVE dwell at pick time (adaptation already applied). -1 when
+            // the target is gone — a direct OnPredictionDwelled test call has no detector target.
+            var effectiveDwellMs = -1;
+            foreach (var target in _predictionDwellDetector.Targets)
+            {
+                if (target.Id != $"pred_{index}") continue;
+                effectiveDwellMs = (int)(target.DwellTimeMicroseconds / MathConstants.MicrosecondsPerMillisecond);
+                break;
+            }
             _viewModel.E1.RecordPick(index, KeyboardE1Recorder.PickSource(result.Type),
-                _viewModel.CurrentInput.Length, result.Word.Length, renderToDwellMs, visited);
+                _viewModel.CurrentInput.Length, result.Word.Length, renderToDwellMs, visited, effectiveDwellMs);
         }
         catch (Exception)
         {

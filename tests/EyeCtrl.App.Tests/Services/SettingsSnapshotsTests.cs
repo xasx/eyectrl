@@ -91,6 +91,12 @@ public class SettingsSnapshotsTests
         before = KeyboardStackSnapshot.Capture(s, registry);
         s.Dwell.KeyboardKeyDwellMs += 25;
         Check.That(KeyboardStackSnapshot.Capture(s, registry)).IsNotEqualTo(before);
+
+        // F24: the completion dwell is read by KeyboardWindow at LoadLayout, so a change must
+        // rebuild the keyboard or the new slider step would do nothing until restart.
+        before = KeyboardStackSnapshot.Capture(s, registry);
+        s.Dwell.KeyboardCompletionDwellMs += 25;
+        Check.That(KeyboardStackSnapshot.Capture(s, registry)).IsNotEqualTo(before);
     }
 
     // Ticket 11 (the defect): a download of the model MLModelSize ALREADY names changes no

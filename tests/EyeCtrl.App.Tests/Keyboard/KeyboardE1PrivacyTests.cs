@@ -100,7 +100,7 @@ public class KeyboardE1PrivacyTests
         // F16: a finished word. Lengths, the typed prefix, the bar-hit flag and slot, and the
         // render count — never the word, a letter or a key id.
         ["wordend"] = ["Seq", "How", "Len", "Typed", "OnBar", "FirstPrefix", "FirstSlot", "Renders"],
-        ["pick"] = ["Slot", "Source", "PrefixLen", "InsLen", "SinceKeyMs", "SincePickMs", "RenderMs", "Visited"],
+        ["pick"] = ["Slot", "Source", "PrefixLen", "InsLen", "SinceKeyMs", "SincePickMs", "RenderMs", "Visited", "DwellMs"],
         ["pickundo"] = ["Ms", "By"],
         ["space"] = ["Seq", "Empty"],
         ["mode"] = ["Kind", "From", "To"],

@@ -63,6 +63,16 @@
       "source": "Tobii (Vorhersagen, Wortvorhersage)"
     },
     {
+      "id": "completion",
+      "en": "word completion (a suggestion that finishes a word already started)",
+      "de-short": "Wortergänzung",
+      "de-long": "Wortergänzung",
+      "avoid": [
+        "Autovervollständigung"
+      ],
+      "budget": "row"
+    },
+    {
       "id": "calibration",
       "en": "calibration / recalibrate",
       "de-short": "Kalibrierung",

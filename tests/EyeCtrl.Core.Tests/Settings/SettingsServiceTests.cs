@@ -287,15 +287,17 @@ public class SettingsServiceTests
             var service = new SettingsService(tempPath, SettingsWriter.App, TestMutexName());
             service.Save(settings);
 
-            // Hand-edit the file the way a user would: the two keyboard dwells below the floor.
+            // Hand-edit the file the way a user would: the three keyboard dwells below the floor.
             var root = JsonNode.Parse(File.ReadAllText(tempPath))!.AsObject();
             root["dwell"]!["keyboardKeyDwellMs"] = 100;
             root["dwell"]!["keyboardPredictionDwellMs"] = 150;
+            root["dwell"]!["keyboardCompletionDwellMs"] = 120;
             File.WriteAllText(tempPath, root.ToJsonString());
 
             var loaded = service.Load();
             Check.That(loaded.Dwell.KeyboardKeyDwellMs).IsEqualTo(300);
             Check.That(loaded.Dwell.KeyboardPredictionDwellMs).IsEqualTo(300);
+            Check.That(loaded.Dwell.KeyboardCompletionDwellMs).IsEqualTo(300);
             Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(600);
             Check.That(loaded.Cursor.SmoothingFactor).IsEqualTo(0.7);
 
@@ -303,6 +305,35 @@ public class SettingsServiceTests
             // by another tool) as the user's setting.
             var onDisk = JsonNode.Parse(File.ReadAllText(tempPath))!.AsObject();
             Check.That((int)onDisk["dwell"]!["keyboardKeyDwellMs"]!).IsEqualTo(300);
+            Check.That((int)onDisk["dwell"]!["keyboardCompletionDwellMs"]!).IsEqualTo(300);
+        }
+        finally { File.Delete(tempPath); }
+    }
+
+    [Fact]
+    public void Load_AnOldFileWithoutTheCompletionKey_UsesTheNewDefault()
+    {
+        // F24 adds keyboardCompletionDwellMs. A file written before the key exists must load as
+        // the 700 default — the owner's chosen completion look — not as the prediction dwell and
+        // not as a whole-file reset.
+        var tempPath = Path.Combine(Path.GetTempPath(), $"eyectrl_test_{Guid.NewGuid()}.json");
+        try
+        {
+            var settings = new EyeCtrlSettings();
+            settings.Dwell.KeyboardCompletionDwellMs = 1200;
+            settings.Dwell.ActivationButtonDwellMs = 650;
+            var service = new SettingsService(tempPath, SettingsWriter.App, TestMutexName());
+            service.Save(settings);
+
+            // Remove the key the way a pre-F24 file lacks it.
+            var root = JsonNode.Parse(File.ReadAllText(tempPath))!.AsObject();
+            Check.That(root["dwell"]!.AsObject().Remove("keyboardCompletionDwellMs")).IsTrue();
+            File.WriteAllText(tempPath, root.ToJsonString());
+
+            var loaded = service.Load();
+            Check.That(loaded.Dwell.KeyboardCompletionDwellMs).IsEqualTo(700);
+            Check.That(loaded.Dwell.KeyboardPredictionDwellMs).IsEqualTo(500);
+            Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(650);
         }
         finally { File.Delete(tempPath); }
     }
@@ -323,10 +354,12 @@ public class SettingsServiceTests
 
             var root = JsonNode.Parse(File.ReadAllText(tempPath))!.AsObject();
             root["dwell"]!["keyboardKeyDwellMs"] = 4000;
+            root["dwell"]!["keyboardCompletionDwellMs"] = 4000;
             File.WriteAllText(tempPath, root.ToJsonString());
 
             var loaded = service.Load();
             Check.That(loaded.Dwell.KeyboardKeyDwellMs).IsEqualTo(1500);
+            Check.That(loaded.Dwell.KeyboardCompletionDwellMs).IsEqualTo(1500);
             Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(600);
         }
         finally { File.Delete(tempPath); }

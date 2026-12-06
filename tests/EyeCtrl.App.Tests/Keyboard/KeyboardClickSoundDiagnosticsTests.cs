@@ -29,10 +29,38 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         public bool Play() { Calls++; return result; }
     }
 
+    private sealed class ThrowingPlayer : IClickSoundPlayer
+    {
+        public bool Play() => throw new InvalidOperationException("boom");
+    }
+
     private sealed class ScriptedMeter(params float?[] peaks) : AudioSessionDiagnostics.IAudioMeterProbe
     {
         private readonly Queue<float?> _peaks = new(peaks);
         public float? SamplePeak(Func<bool> stop) => _peaks.Count > 0 ? _peaks.Dequeue() : null;
+    }
+
+    /// <summary>F22 seam double: records the show/hide/device/shutdown signals and exposes a
+    /// scripted hide-line state. No stream, no COM, no audio.</summary>
+    private sealed class FakeKeepAlive : AudioSessionDiagnostics.IAudioKeepAlive
+    {
+        public int StartCalls, StopCalls, ShutdownCalls, DeviceChangeCalls;
+        public bool ThrowOnStart;
+        public AudioSessionDiagnostics.KeepAliveSnapshot State =
+            new(AudioSessionDiagnostics.KeepAliveStatus.Off, 0);
+
+        public void Start()
+        {
+            StartCalls++;
+            if (ThrowOnStart) throw new InvalidOperationException("keep-alive boom");
+            if (State.Status == AudioSessionDiagnostics.KeepAliveStatus.Off)
+                State = new(AudioSessionDiagnostics.KeepAliveStatus.On, 25);
+        }
+
+        public void StopAfterTail() => StopCalls++;
+        public void OnDefaultDeviceChanged() => DeviceChangeCalls++;
+        public void Shutdown() => ShutdownCalls++;
+        public AudioSessionDiagnostics.KeepAliveSnapshot TakeState() => State;
     }
 
     private static KeyboardSoundService Service(IClickSoundPlayer player, List<string> lines) =>
@@ -50,7 +78,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         Check.That(lines).IsEmpty(); // nothing between keys — the hide line is the report
         svc.OnKeyboardHidden();
 
-        Check.That(lines).ContainsExactly("Keyboard click: requested=2 played=2 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=2 late=0 maxlatems=0");
+        Check.That(lines).ContainsExactly("Keyboard click: requested=2 played=2 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=2 late=0 maxlatems=0 keepalive=off kaopenms=0");
     }
 
     [Fact]
@@ -73,7 +101,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         Check.That(lines).HasSize(2);
         Check.That(lines[0]).IsEqualTo(
             "Key click: PlaySound returned false (first failure this show; later ones count only).");
-        Check.That(lines[1]).IsEqualTo("Keyboard click: requested=3 played=0 failed=3 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0");
+        Check.That(lines[1]).IsEqualTo("Keyboard click: requested=3 played=0 failed=3 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0 keepalive=off kaopenms=0");
 
         // A new show opens a new window: the first failure of THAT show logs again.
         svc.OnKeyboardShown();
@@ -81,7 +109,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         svc.OnKeyboardHidden();
         Check.That(lines).HasSize(4);
         Check.That(lines[2]).Contains("PlaySound returned false");
-        Check.That(lines[3]).IsEqualTo("Keyboard click: requested=1 played=0 failed=1 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0");
+        Check.That(lines[3]).IsEqualTo("Keyboard click: requested=1 played=0 failed=1 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0 keepalive=off kaopenms=0");
     }
 
     [Fact]
@@ -101,7 +129,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         svc.OnKeyboardHidden();
 
         Check.That(player.Calls).IsEqualTo(0);
-        Check.That(lines).ContainsExactly("Keyboard click: requested=2 played=0 failed=0 skipped=2 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0");
+        Check.That(lines).ContainsExactly("Keyboard click: requested=2 played=0 failed=0 skipped=2 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0 keepalive=off kaopenms=0");
     }
 
     [Fact]
@@ -119,7 +147,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         Check.WithCustomMessage(
                 "OnKeyboardShown must reset the counters: a show that did not reset would report "
                 + "clicks that happened before the keyboard was up")
-            .That(lines).ContainsExactly("Keyboard click: requested=1 played=1 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=1 late=0 maxlatems=0");
+            .That(lines).ContainsExactly("Keyboard click: requested=1 played=1 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=1 late=0 maxlatems=0 keepalive=off kaopenms=0");
     }
 
     [Fact]
@@ -140,7 +168,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
 
         Check.That(lines).ContainsExactly(
             "Keyboard click: requested=2 played=2 failed=0 skipped=0 "
-            + "reached=1 silent=1 pending=0 unmetered=0 late=0 maxlatems=0");
+            + "reached=1 silent=1 pending=0 unmetered=0 late=0 maxlatems=0 keepalive=off kaopenms=0");
         Check.That(AudioSessionDiagnostics.SilentClickReports).IsEqualTo(1);
     }
 
@@ -170,7 +198,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
 
         Check.That(lines).ContainsExactly(
             "Keyboard click: requested=1 played=1 failed=0 skipped=0 "
-            + "reached=0 silent=0 pending=1 unmetered=0 late=0 maxlatems=0");
+            + "reached=0 silent=0 pending=1 unmetered=0 late=0 maxlatems=0 keepalive=off kaopenms=0");
         Check.WithCustomMessage(
                 "the hide waited on the meter while running on the dispatcher (review-01 F2)")
             .That(sw.ElapsedMilliseconds).IsStrictlyLessThan(75);
@@ -226,16 +254,18 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
                 + "line's four counts would no longer add up to the played clicks (review-02 N1)")
             .That(lines).ContainsExactly(
                 "Keyboard click: requested=3 played=3 failed=0 skipped=0 "
-                + "reached=1 silent=1 pending=0 unmetered=1 late=0 maxlatems=0");
+                + "reached=1 silent=1 pending=0 unmetered=1 late=0 maxlatems=0 keepalive=off kaopenms=0");
     }
 
     [Fact]
     public void TheHideLineFormat_IsPinnedWordForWord()
     {
-        Check.That(KeyboardSoundService.FormatHideLine(41, 41, 0, 0, 0, 0, 0, 0, 0, 0))
-            .IsEqualTo("Keyboard click: requested=41 played=41 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0");
-        Check.That(KeyboardSoundService.FormatHideLine(0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-            .IsEqualTo("Keyboard click: requested=0 played=0 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0");
+        Check.That(KeyboardSoundService.FormatHideLine(41, 41, 0, 0, 0, 0, 0, 0, 0, 0,
+                AudioSessionDiagnostics.KeepAliveStatus.On, 25))
+            .IsEqualTo("Keyboard click: requested=41 played=41 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0 keepalive=on kaopenms=25");
+        Check.That(KeyboardSoundService.FormatHideLine(0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                AudioSessionDiagnostics.KeepAliveStatus.Off, 0))
+            .IsEqualTo("Keyboard click: requested=0 played=0 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=0 late=0 maxlatems=0 keepalive=off kaopenms=0");
     }
 
     [Fact]
@@ -245,8 +275,9 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         try
         {
             CultureInfo.CurrentCulture = new CultureInfo("de-DE");
-            Check.That(KeyboardSoundService.FormatHideLine(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
-                .IsEqualTo("Keyboard click: requested=1 played=2 failed=3 skipped=4 reached=5 silent=6 pending=7 unmetered=8 late=9 maxlatems=10");
+            Check.That(KeyboardSoundService.FormatHideLine(1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+                    AudioSessionDiagnostics.KeepAliveStatus.Failed, 11))
+                .IsEqualTo("Keyboard click: requested=1 played=2 failed=3 skipped=4 reached=5 silent=6 pending=7 unmetered=8 late=9 maxlatems=10 keepalive=failed kaopenms=11");
         }
         finally { CultureInfo.CurrentCulture = previous; }
     }
@@ -262,6 +293,171 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
         Check.WithCustomMessage($"the shipped click.wav at {wav} no longer passes the PCM-16 factory: "
             + "every key click would be silently skipped")
             .That(KeyboardSoundService.DefaultPlayerFactory(wav)).IsNotNull();
+    }
+
+    [Fact]
+    public void ShowStartsTheKeepAlive_AndHideSchedulesItsTail()
+    {
+        // F22: the real show/hide transitions are the keep-alive's only lifecycle. The seam is
+        // signal-only on the dispatcher; the stream itself is the worker's job.
+        var lines = new List<string>();
+        var keepAlive = new FakeKeepAlive();
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        var svc = Service(new FakePlayer(true), lines);
+
+        svc.OnKeyboardShown();
+        Check.WithCustomMessage("a real keyboard show did not start the F22 keep-alive")
+            .That(keepAlive.StartCalls).IsEqualTo(1);
+
+        svc.OnKeyboardHidden();
+        Check.WithCustomMessage("a real keyboard hide did not schedule the F22 keep-alive tail")
+            .That(keepAlive.StopCalls).IsEqualTo(1);
+        Check.That(lines).ContainsExactly(
+            "Keyboard click: requested=0 played=0 failed=0 skipped=0 reached=0 silent=0 pending=0 "
+            + "unmetered=0 late=0 maxlatems=0 keepalive=on kaopenms=25");
+    }
+
+    [Fact]
+    public void TheKeepAlive_StartsOnlyWhenTheClickCanPlay()
+    {
+        // Review-01 F3: a show that cannot click (the setting is off, or the wav is invalid and
+        // every click is skipped) must not hold a render stream open for zero benefit. A settings
+        // apply recreates the service, so the next show re-evaluates — no live toggle needed.
+        var keepAlive = new FakeKeepAlive();
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+
+        var lines = new List<string>();
+        var settings = new KeyboardSettings { ClickSoundEnabled = false };
+        var disabled = new KeyboardSoundService(settings, "irrelevant.wav", _ => new FakePlayer(true))
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+        disabled.OnKeyboardShown();
+        disabled.OnKeyboardHidden();
+
+        Check.WithCustomMessage("a disabled click setting still started the silent keep-alive")
+            .That(keepAlive.StartCalls).IsEqualTo(0);
+        Check.That(lines[^1]).Contains("keepalive=off");
+
+        lines.Clear();
+        var noPlayer = new KeyboardSoundService(
+            new KeyboardSettings(), "irrelevant.wav", _ => null)
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+        noPlayer.OnKeyboardShown();
+        noPlayer.OnKeyboardHidden();
+
+        Check.WithCustomMessage("an invalid click.wav (null player) still started the silent keep-alive")
+            .That(keepAlive.StartCalls).IsEqualTo(0);
+        Check.That(lines[^1]).Contains("keepalive=off");
+    }
+
+    [Fact]
+    public void AShowThatNeverStartedTheKeepAlive_ReportsOff_NotThePreviousShowsFailure()
+    {
+        // Review-02 N2: an enabled show that ended Failed leaves the shared core Failed. A later
+        // show whose click is disabled never starts the keep-alive, so it must not inherit that
+        // stale failure — its hide line says off/0 because this show attempted nothing.
+        var keepAlive = new FakeKeepAlive
+        {
+            State = new(AudioSessionDiagnostics.KeepAliveStatus.Failed, 0),
+        };
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+
+        var lines = new List<string>();
+        var enabled = Service(new FakePlayer(true), lines);
+        enabled.OnKeyboardShown();
+        enabled.OnKeyboardHidden();
+        Check.WithCustomMessage("the enabled show did not report its failed keep-alive")
+            .That(lines[^1]).Contains("keepalive=failed");
+
+        lines.Clear();
+        var settings = new KeyboardSettings { ClickSoundEnabled = false };
+        var disabled = new KeyboardSoundService(settings, "irrelevant.wav", _ => new FakePlayer(true))
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+        disabled.OnKeyboardShown();
+        disabled.OnKeyboardHidden();
+
+        Check.WithCustomMessage(
+                "a show that never started the keep-alive inherited the previous show's failed "
+                + "state in its hide line (review-02 N2)")
+            .That(lines[^1]).Contains("keepalive=off kaopenms=0");
+    }
+
+    [Fact]
+    public void ALatchedPlayer_NextShowOnTheSameInstance_ReportsOff()
+    {
+        // N2's per-show reset, reached the way production can: the SAME service instance. Show 1
+        // starts the keep-alive (Failed) and its player latches to null on an unexpected managed
+        // failure; show 2 cannot click, so it never starts the keep-alive and must report off —
+        // the flag is reset at the show, not only at construction. Without the reset, show 2
+        // inherits show 1's failure and prints keepalive=failed for a show that tried nothing.
+        var keepAlive = new FakeKeepAlive
+        {
+            State = new(AudioSessionDiagnostics.KeepAliveStatus.Failed, 0),
+        };
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        var lines = new List<string>();
+        var svc = new KeyboardSoundService(
+            new KeyboardSettings(), "irrelevant.wav", _ => new ThrowingPlayer())
+        {
+            DiagnosticsLineSink = lines.Add,
+        };
+
+        svc.OnKeyboardShown();
+        svc.PlayKeyClick(); // throws inside → latched: _player = null
+        svc.OnKeyboardHidden();
+        Check.That(lines[^1]).Contains("keepalive=failed");
+
+        svc.OnKeyboardShown(); // gate false now (null player)
+        svc.OnKeyboardHidden();
+        Check.WithCustomMessage("a show that never started the keep-alive inherited the earlier show's flag")
+            .That(lines[^1]).Contains("keepalive=off kaopenms=0");
+    }
+
+    [Fact]
+    public void FailedKeepAlive_LeavesTheClicksPlaying_AndTheHideLineSaysFailed()
+    {
+        // F22's safety contract: a keep-alive failure must cost the owner nothing but a diagnostic
+        // state. The winmm player is still called; the hide line names the failed show.
+        var lines = new List<string>();
+        var player = new FakePlayer(true);
+        var keepAlive = new FakeKeepAlive
+        {
+            State = new(AudioSessionDiagnostics.KeepAliveStatus.Failed, 0),
+        };
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        var svc = Service(player, lines);
+
+        svc.OnKeyboardShown();
+        svc.PlayKeyClick();
+        Check.WithCustomMessage("a failed keep-alive suppressed the key click — the winmm path must be untouched")
+            .That(player.Calls).IsEqualTo(1);
+
+        svc.OnKeyboardHidden();
+        Check.That(lines[^1]).Contains("played=1");
+        Check.That(lines[^1]).Contains("keepalive=failed kaopenms=0");
+    }
+
+    [Fact]
+    public void AThrowingKeepAlive_NeverBreaksTheShowOrTheHideLine()
+    {
+        // F22's no-throw contract: the keep-alive is a diagnostic/comfort layer, never a typing
+        // dependency. A managed exception from the seam is contained and the show still reports.
+        var lines = new List<string>();
+        var player = new FakePlayer(true);
+        var keepAlive = new FakeKeepAlive { ThrowOnStart = true };
+        AudioSessionDiagnostics.ConfigureForTesting(null, null, null, keepAlive);
+        var svc = Service(player, lines);
+
+        Check.ThatCode(svc.OnKeyboardShown).DoesNotThrow();
+        Check.ThatCode(svc.PlayKeyClick).DoesNotThrow();
+        Check.ThatCode(svc.OnKeyboardHidden).DoesNotThrow();
+        Check.That(player.Calls).IsEqualTo(1);
+        Check.That(lines[^1]).Contains("keepalive=off kaopenms=0");
     }
 
     [StaFact]
@@ -289,7 +485,7 @@ public class KeyboardClickSoundDiagnosticsTests : F5AudioDiagnosticsTestBase
             Check.WithCustomMessage(
                     "the window must forward the real show/hide transitions to ITS sound service: "
                     + "a missing forward loses the reset (requested=2) or the hide line itself")
-                .That(lines).ContainsExactly("Keyboard click: requested=1 played=1 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=1 late=0 maxlatems=0");
+                .That(lines).ContainsExactly("Keyboard click: requested=1 played=1 failed=0 skipped=0 reached=0 silent=0 pending=0 unmetered=1 late=0 maxlatems=0 keepalive=off kaopenms=0");
         }
         finally
         {

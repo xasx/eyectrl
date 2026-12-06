@@ -39,6 +39,10 @@ public class CoreAudioInteropPinTests
         PinIid<CoreAudioInterop.IAudioSessionEvents>("24918ACC-64B3-37C1-8CA9-74A66E9957A8", "audiopolicy.h:151");
         // Audioclient.h
         PinIid<CoreAudioInterop.ISimpleAudioVolume>("87CE5498-68D6-44E5-9215-6DA47EF883D8", "Audioclient.h:1642");
+        //   audioclient.h:247  MIDL_INTERFACE("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2")
+        //   audioclient.h:1079 MIDL_INTERFACE("F294ACFC-3146-4483-A7BF-ADDCA7C260E2")
+        PinIid<CoreAudioInterop.IAudioClient>("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2", "audioclient.h:247");
+        PinIid<CoreAudioInterop.IAudioRenderClient>("F294ACFC-3146-4483-A7BF-ADDCA7C260E2", "audioclient.h:1079");
         // endpointvolume.h / audiopolicy.h (F10). Each expected value is the header's own line,
         // pasted here so a literal can never again be "pinned" from the code by copy-paste
         // (review-01 F1: the first version pinned the code's own wrong …4F95):
@@ -67,6 +71,11 @@ public class CoreAudioInteropPinTests
             .IsEqualTo(typeof(CoreAudioInterop.IAudioEndpointVolume).GUID);
         Check.That(CoreAudioInterop.IidIAudioMeterInformation)
             .IsEqualTo(typeof(CoreAudioInterop.IAudioMeterInformation).GUID);
+        // F22: the silent stream's activation and GetService constants.
+        Check.That(CoreAudioInterop.IidIAudioClient)
+            .IsEqualTo(typeof(CoreAudioInterop.IAudioClient).GUID);
+        Check.That(CoreAudioInterop.IidIAudioRenderClient)
+            .IsEqualTo(typeof(CoreAudioInterop.IAudioRenderClient).GUID);
     }
 
     [Fact]
@@ -86,6 +95,11 @@ public class CoreAudioInteropPinTests
             .IsEqualTo(HeaderIid(include!, "endpointvolume.h", "IAudioMeterInformation"));
         Check.That(typeof(CoreAudioInterop.IAudioVolumeDuckNotification).GUID)
             .IsEqualTo(HeaderIid(include!, "audiopolicy.h", "IAudioVolumeDuckNotification"));
+        // F22: the silent keep-alive stream's two interfaces, read from the installed header.
+        Check.That(typeof(CoreAudioInterop.IAudioClient).GUID)
+            .IsEqualTo(HeaderIid(include!, "audioclient.h", "IAudioClient"));
+        Check.That(typeof(CoreAudioInterop.IAudioRenderClient).GUID)
+            .IsEqualTo(HeaderIid(include!, "audioclient.h", "IAudioRenderClient"));
     }
 
     private static string? NewestSdkIncludeDirectory()
@@ -181,5 +195,16 @@ public class CoreAudioInteropPinTests
                     "GetVolumeStepInfo", "VolumeStepUp", "VolumeStepDown", "QueryHardwareSupport",
                     "GetVolumeRange" },
             "endpointvolume.h:210-300");
+        // audioclient.h:251-305 — the twelve-slot IAudioClient vtable (F22's silent keep-alive;
+        // a shifted slot is an in-process crash on the keep-alive worker, not a compile error).
+        PinOrder<CoreAudioInterop.IAudioClient>(
+            new[] { "Initialize", "GetBufferSize", "GetStreamLatency", "GetCurrentPadding",
+                    "IsFormatSupported", "GetMixFormat", "GetDevicePeriod", "Start", "Stop", "Reset",
+                    "SetEventHandle", "GetService" },
+            "audioclient.h:251-305");
+        // audioclient.h:1083-1093.
+        PinOrder<CoreAudioInterop.IAudioRenderClient>(
+            new[] { "GetBuffer", "ReleaseBuffer" },
+            "audioclient.h:1083-1093");
     }
 }

@@ -585,7 +585,8 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
     /// uninstall hide and a failed restore, so the three can never diverge: the flag, the fixation
     /// claim, both holder names, the toolbar re-arm and the ring restore. Every release tolerates a
     /// claim that was never taken; the ring restore additionally tolerates a ring whose WINDOW has
-    /// already closed, which is not a claim state and is why it has its own condition.
+    /// already closed, which is not a claim state and is why <c>CursorRingRestore.ShowIfOpen</c>
+    /// checks it rather than this method's own condition.
     /// </summary>
     private void ReleaseBackstageClaims(EventCoordinationContext context)
     {
@@ -601,16 +602,15 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         // the windows, then BackstageWindow's Closed handler reaches here). CursorVM.IsVisible
         // tracks the view model, not that window, so it is still true while the ring window is
         // already closed — and Show() on it throws InvalidOperationException, which took the app
-        // down on the owner's 2026-11-30 restart. The condition names the window state; the ring
-        // is left alone because there is nothing legal left to restore.
+        // down on the owner's 2026-11-30 restart. CursorRingRestore.ShowIfOpen names the window
+        // state; the ring is left alone because there is nothing legal left to restore.
         var cursorCircle = context.OverlayManager.CursorCircle;
-        if (cursorCircle is not IOverlayWindowLifetime { IsClosed: true }
-            && context.CursorVM.IsVisible
+        if (context.CursorVM.IsVisible
             && !_modal.SettingsOpen
             && !_modal.ProbeOpen
             && !_modal.GuideOpen)
         {
-            cursorCircle.Show();
+            cursorCircle.ShowIfOpen();
         }
     }
 

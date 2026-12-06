@@ -818,8 +818,7 @@ internal sealed class SettingsUiCoordinator : CoordinatorBase
     {
         var cursorCircle = Context?.OverlayManager?.CursorCircle;
         if (cursorCircle is null) return;
-        if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;
-        cursorCircle.Show();
+        cursorCircle.ShowIfOpen();
     }
 
     /// <summary>Settings' close path, `internal` so the W2/W3 probe tests can drive the real

@@ -292,8 +292,7 @@ public class ScrollModeController : IDisposable
         if (_context != null && _context.CursorVM.IsVisible)
         {
             var cursorCircle = _context.OverlayManager.CursorCircle;
-            if (cursorCircle is not IOverlayWindowLifetime { IsClosed: true })
-                cursorCircle.Show();
+            cursorCircle.ShowIfOpen();
         }
 
         _scrollModeActive = false;

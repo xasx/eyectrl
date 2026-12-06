@@ -191,7 +191,7 @@ internal sealed class OverlayVmBindingCoordinator : CoordinatorBase
                 // with the step-5 exception: while the guide wants the ring up (ToolbarTask) a
                 // resume's flip re-shows it instead of stranding it hidden.
                 if (Context.CursorVM.IsVisible && !_modal.SettingsOpen && !_modal.ProbeOpen && RingMayReshow)
-                    cursorCircle.Show();
+                    cursorCircle.ShowIfOpen();
                 else
                     cursorCircle.Hide();
                 break;

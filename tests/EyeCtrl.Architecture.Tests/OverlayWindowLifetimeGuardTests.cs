@@ -142,23 +142,39 @@ using EyeCtrl.App.Services;
 /// That is why the census below was built from every <c>.Show()</c> call on a
 /// <c>CursorCircle</c>-typed reference — direct, local-aliased or field-aliased — not from a grep for
 /// the member-access text. <b>The reproducible search space, measured at <c>150b73b4</c>: every
-/// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such calls — seven on a reference spelled
-/// <c>cursorCircle</c> (six locals and one METHOD PARAMETER, <c>App.xaml.cs:1087</c>) and one on the
-/// field <c>_cursorCircle</c>.</b>
+/// <c>.Show()</c> receiver in <c>src/</c> is one of EIGHT such CALLS — six on locals (<b>five
+/// distinct</b>: <c>OverlayMessageCoordinator.cs:292</c>'s one alias serves both <c>:322</c> and
+/// <c>:332</c>), one on a METHOD PARAMETER (<c>App.xaml.cs:1087</c>) and one on the field
+/// <c>_cursorCircle</c>.</b> ⚠️ <b>Those are call counts, not reference counts</b> — the two differ
+/// exactly where one alias feeds two calls, and conflating them is the mistake the paragraph below
+/// warns about.
 /// <para>
-/// ⛔ <b>THE REPRODUCIBLE METHOD IS CALL-SITE-FIRST, and every declaration-side rule tried so far has
-/// had a gap.</b> ▶ <b>Enumerate every <c>.Show(</c> call in <c>src/</c> and classify each receiver by
-/// type.</b> That is the only scan that cannot undercount, because every call necessarily appears in
-/// it; a <c>CursorCircle</c> member grep is then a cross-check that bounds the alias set from above.
-/// ⚠️ <b>Do NOT reach for a declaration-side rule — the binding kind is what keeps being too
-/// narrow.</b> "Aliased to a local" missed the field. "Local or field" missed the method parameter.
-/// And <b>"scan for the TYPE" — which replaced both — misses every local, because all eight
+/// ⛔ <b>THE METHOD IS CALL-SITE-FIRST — and NO textual scan is complete, so this one NAMES ITS BLIND
+/// SPOT instead of claiming to have none.</b> ▶ <b>Enumerate every <c>\bShow\s*\(</c> in <c>src/</c>
+/// and classify each receiver by type, counting a BARE call as a call on <c>this</c></b> — there are
+/// <b>26</b> live implicit-<c>this</c> <c>Show()</c> calls in <c>src/</c>, so the narrower
+/// <c>.Show(</c> pattern silently drops a whole population. (None is a ring show:
+/// <c>CursorCircleWindow.xaml.cs</c> contains the string <c>Show</c> <b>zero</b> times — it inherits
+/// <c>Show()</c> and never self-calls it — which is why the EIGHT above is unaffected.) ⚠️ <b>That is
+/// the MOST complete text scan, not a complete one: its known blind spot is the METHOD GROUP</b>, a
+/// reference passed without parentheses, which no <c>Show(</c> pattern can match. The live example is
+/// two lines apart in the very file D7 edited — <c>SettingsUiCoordinator.cs:273</c> declares a local
+/// <c>void Show()</c>, <c>:372</c> calls it bare, and <c>:371</c> passes it as a method group
+/// (<c>splash.WhenExited(Show)</c>). ⛔ <b>And this codebase shows the ring exactly that way:</b>
+/// <c>RestoreStep(_host.ShowRingIfVisible, "show the ring")</c> (<c>SubPixelProbeCoordinator.cs:1161</c>).
+/// <b>Only a type-aware find-references (Roslyn or an IDE) closes that gap.</b> A <c>CursorCircle</c>
+/// member grep is a further cross-check, bounding the alias set from above.
+/// </para>
+/// <para>
+/// 💡 <b>FOUR formulations of this census's method have been written and all FOUR had a gap</b>, each
+/// found by a different reader shortly after the previous fix: "aliased to a local" missed the FIELD;
+/// "local or field" missed the METHOD PARAMETER; "scan for the TYPE" misses EVERY LOCAL (all eight
 /// <c>cursorCircle</c> locals are <c>var</c>-declared, so the type name never appears at their
-/// declaration</b>: a grep for <c>ICursorCircleOverlay</c>/<c>CursorCircleWindow</c> returns
-/// parameters, fields, properties and doc comments, and not one of the aliases this census exists to
-/// surface. A type scan is useful only as a type-AWARE find-references (Roslyn or an IDE), never as a
-/// grep. <b>Three formulations, three gaps, all on the declaration side — which is the reason to start
-/// from the calls.</b>
+/// declaration — a type grep returns only parameters, fields, properties and doc comments, and not one
+/// alias); and "enumerate every <c>.Show(</c>, the only scan that cannot undercount" was a FALSE
+/// ABSOLUTE that missed bare calls and method groups. ▶ <b>The lesson is not a fifth rule: it is that a
+/// method sentence should state its gap rather than claim completeness</b> — a claim of completeness is
+/// the one form a fifth iteration can falsify, and this file exists to hold no false claims.
 /// </para>
 /// <para>
 /// 📌 One reference a reader will meet and should not mistake for an oversight:
@@ -169,6 +185,7 @@ using EyeCtrl.App.Services;
 /// — "N references" conflates units (call sites vs. declarations vs. find-all-references hits) and the
 /// two previous attempts at such a number were both wrong. Naming the site does the job a count was
 /// reaching for.
+/// </para>
 /// <b>Re-derived after D7
 /// merged, measured at commit <c>150b73b4</c> — re-derive before trusting these line numbers, and
 /// locate each site by its content, not by the number it had here.</b> There are now THREE

@@ -6,14 +6,21 @@ using EyeCtrl.App.Overlays;
 using EyeCtrl.App.Services;
 
 /// <summary>
-/// Ratchets the lifetime-guard shape T08 introduced for the Backstage ring-restore crash
-/// (<c>cursorCircle is not IOverlayWindowLifetime { IsClosed: true }</c>,
-/// <c>BackstageUiCoordinator.cs:607</c>): WPF refuses <c>Show</c>/<c>Hide</c>/visibility writes on a
+/// Ratchets the lifetime-guard capability T08 introduced for the Backstage ring-restore crash: WPF
+/// refuses <c>Show</c>/<c>Hide</c>/visibility writes on a
 /// closed window, and the exit teardown can close the overlays before a coordinator's unwind tries to
-/// restore one. Roadmap tickets D7 and then D11 extended that protection to every other ring restore:
+/// restore one. T08's original guard was an inline negated test
+/// (<c>cursorCircle is not IOverlayWindowLifetime { IsClosed: true }</c>) in
+/// <c>BackstageUiCoordinator.ReleaseBackstageClaims</c>. ⛔ <b>That inline test NO LONGER EXISTS: D11
+/// deleted it.</b> The one implementation today is <c>CursorRingRestore.ShowIfOpen</c>
+/// (<c>CursorRingRestore.cs:15</c>), and it is spelled the other way round — a positive
+/// <c>is IOverlayWindowLifetime { IsClosed: true }</c> with an early <c>return</c>. ▶ <b>Locate the
+/// guard by that type name, never by a line number in a coordinator</b>; this file's own citation of
+/// <c>BackstageUiCoordinator.cs:607</c> went stale exactly that way. Roadmap tickets D7 and then D11 extended the protection to every other ring restore:
 /// D7 funnelled the six <c>SettingsUiCoordinator</c> sites through one helper and guarded
-/// <c>ScrollModeController</c>; <b>D11 then replaced all of those with a single implementation,
-/// <c>CursorRingRestore.ShowIfOpen</c>, which SIX call sites now route through.</b> So this file
+/// <c>ScrollModeController</c>; <b>D11 then replaced ALL THREE inline checks — D7's two AND T08's own —
+/// with a single implementation, <c>CursorRingRestore.ShowIfOpen</c>, which SIX call sites now route
+/// through.</b> So this file
 /// protects the PATTERN, not just the one call site.
 /// <para>
 /// <b>Deliberately, this file never scans for the guard's call SHAPE</b> — not the negated pattern match
@@ -211,12 +218,28 @@ using EyeCtrl.App.Services;
 /// ⛔ <b>AND THE CENTRALISATION SHARPENS THIS FILE'S OWN THESIS RATHER THAN RETIRING IT.</b> Measured
 /// at <c>b6f684ea</c>: <c>IOverlayWindowLifetime</c> now appears in just THREE <c>src/</c> files — the
 /// property (<c>OverlayWindow.cs</c>), the interface (<c>IOverlayWindows.cs</c>) and its single
-/// consumer (<c>CursorRingRestore.cs</c>) — down from five after D7, because D11 replaced the two
-/// inline checks with the helper. ▶ <b>So the pattern match that decides every ring restore now exists
-/// in exactly ONE place. If it ever yields <c>true</c> permanently — the wrapper/decorator case
-/// assertion 1 ratchets — all SIX sites lose their guard simultaneously and silently.</b> A duplicated
-/// check degrades one site at a time; a centralised one degrades all at once. <b>That is a stronger
-/// reason for the three assertions below than existed when the check was copy-pasted.</b>
+/// consumer (<c>CursorRingRestore.cs</c>) — down from five after D7, because D11 replaced all THREE
+/// inline checks with the helper (5 − 3 + 1 = 3; "two" would leave four).
+/// </para>
+/// <para>
+/// ⛔ <b>MIND THE POLARITY — the disarm is the pattern yielding FALSE, not true.</b> The guard reads
+/// <c>if (cursorCircle is IOverlayWindowLifetime { IsClosed: true }) return;</c>. ⚠️ Yielding
+/// <b>true</b> forever would mean the ring never re-shows: a VISIBLE regression, loud and obvious.
+/// ⛔ <b>Yielding FALSE is the silent one</b> — a wrapper or decorator that does not implement
+/// <see cref="IOverlayWindowLifetime"/> makes the test fail, the early <c>return</c> never happens,
+/// and <c>Show()</c> runs on a closed window again: T08's crash, at all six sites, with this suite
+/// green. ▶ <b>That wrapper case is ratcheted by assertion 2,
+/// <see cref="OverlayManager_CursorCircleCompositionRoot_IsUnwrapped"/></b> — whose own message names
+/// the wrapper — not by assertion 1.
+/// </para>
+/// <para>
+/// ⚠️ <b>What centralisation changes is EDIT risk, and only that — be precise, because the obvious
+/// stronger claim is false.</b> It is tempting to say "a duplicated check degrades one site at a time,
+/// a centralised one degrades all at once". ⛔ <b>Not for the wrapper case:</b> all three pre-D11
+/// checks type-tested a reference obtained from the same <c>OverlayManager.CursorCircle</c>, so a
+/// wrapper there was ALWAYS a six-site disarm. What is genuinely new is that one careless edit to one
+/// method now removes the guard everywhere, where before it would have removed one of three. <b>That
+/// is a real reason for the three assertions below; the broader version of it is not.</b>
 /// </para>
 /// THREE bare <c>Show()</c> calls on a ring reference remain, each listed for a stated MECHANISM
 /// rather than for whose ticket it is — ownership is not a
@@ -241,10 +264,21 @@ using EyeCtrl.App.Services;
 /// and is still the honest boundary of these three assertions. ✅ But D11 added the other half:
 /// <c>tests/EyeCtrl.Architecture.Tests/CursorRingRestoreSiteCensusTests.cs</c> is the call-driven
 /// scan, requiring every ring <c>Show()</c> site to be routed through <c>ShowIfOpen</c> or named in an
-/// allow-list found <b>exactly once</b>. ⚠️ <b>It names its own blind spots instead of claiming to
-/// have none</b> — a show stored in a delegate value, a ring reference typed as a supertype, and a
-/// <c>CursorCircleWindow</c> subclass; all three were verified theoretical, not live, at
-/// <c>b6f684ea</c>. ▶ <b>Read the two files as the pair they are: this one proves the CAPABILITY
+/// allow-list found <b>exactly once</b>. ⚠️ <b>It names FIVE gaps of its own instead of claiming to
+/// have none</b>, and they are not all the same kind. <b>Four are "a site is not found":</b> a show
+/// stored in a delegate value; a ring reference typed as a supertype; a <c>CursorCircleWindow</c>
+/// subclass (none exists today, and the class is not sealed); and <c>.Visibility = Visible</c> writes,
+/// which it does not scan at all (zero such writes on the ring window today). ⛔ <b>The fifth is
+/// different in kind and is a FAIL-OPEN:</b> its bare-identifier "any other declaration" fallback
+/// also matches non-declaration shapes that merely look like one — <c>return ring;</c>,
+/// <c>out ring)</c> — which <b>reads as a confirmed NON-ring declaration rather than correctly failing
+/// unresolved.</b> ▶ So a site there is found and silently called safe, where the other four mean a
+/// site is never found at all. <b>Do not summarise that list as "all theoretical":</b> the first three
+/// are, the fourth is zero-today, and the fifth is explicitly not engineered around.
+/// 📌 That file also <b>pins the premise that lets it exempt <c>RaiseToTop</c></b> — that
+/// <c>RaiseToTop</c> no-ops once the HWND is zero — directly on <c>OverlayWindow.cs</c>, so removing
+/// that HWND check reds there instead of leaving the exemption silently wrong.
+/// ▶ <b>Read the two files as the pair they are: this one proves the CAPABILITY
 /// exists and is reachable, that one proves the call sites USE it. Neither substitutes for the
 /// other, and neither should grow into the other's job.</b>
 /// </para></description></item>
@@ -297,7 +331,7 @@ public class OverlayWindowLifetimeGuardTests
 
     private static readonly GuardedOverlay[] GuardedOverlays =
     [
-        new(typeof(ICursorCircleOverlay), "CursorCircleWindow"),   // BackstageUiCoordinator.cs:607 — the guard that exists today
+        new(typeof(ICursorCircleOverlay), "CursorCircleWindow"),   // guarded via CursorRingRestore.ShowIfOpen
         new(typeof(IToolbarOverlay), "ToolbarWindow"),
         new(typeof(IActivationButtonOverlay), "ActivationButtonWindow"),
         new(typeof(IManualSelectionOverlay), "ManualSelectionOverlayWindow"),

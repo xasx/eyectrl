@@ -1,5 +1,6 @@
 namespace EyeCtrl.Core.Settings;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -48,6 +49,29 @@ public class SettingsService
     private CancellationTokenSource? _debounceCts;
     private readonly object _debounceLock = new();
     private const int DebounceMs = 500;
+
+    // ── D13: a Load() that could not tell "absent" from "temporarily unreadable" ──────────────────
+    //
+    // Keyed by the EyeCtrlSettings INSTANCE Load() returned, not by SettingsService instance: the
+    // App loads through one SettingsService (App.xaml.cs's tempSettingsService) and the exit save
+    // resolves a DIFFERENT SettingsService from DI (ExitSequencePlan.cs:138) — both must refuse to
+    // persist the same tainted model. A static ConditionalWeakTable keeps the model's own shape
+    // (and the JSON schema / RootScalarProperties repair set) untouched, so there is nothing for
+    // install's settings-key gate to chase.
+    private static readonly ConditionalWeakTable<EyeCtrlSettings, object> UnreadableAtLoad = new();
+    private static readonly object UnreadableMarker = new();
+
+    /// <summary>How long one attempt waits for the writer mutex before concluding a cooperating
+    /// writer (<see cref="Save"/>, <see cref="SaveSupervisionEnabled"/>) is mid-replace — the same
+    /// bounded wait <c>GuardedSettingsReader</c> uses for its single-key reads.</summary>
+    private static readonly TimeSpan LoadMutexWait = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Attempts at acquiring the mutex and reading the file before giving up as
+    /// transiently unreadable. Worst case ≈ attempts × wait + (attempts-1) × backoff
+    /// ≈ 3×250ms + 2×50ms = 850ms — bounded well under a second at App/Supervisor startup.</summary>
+    private const int LoadReadAttempts = 3;
+
+    private static readonly TimeSpan LoadRetryBackoff = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsService"/> class.
@@ -101,6 +125,14 @@ public class SettingsService
     /// <param name="settings">The settings object to persist.</param>
     public void SaveDebounced(EyeCtrlSettings settings)
     {
+        // D13: this exact model came back from a Load() that could not read the real file; saving
+        // it — debounced or not — would be the whole-file wipe the ticket exists to prevent.
+        if (IsUnreadableAtLoad(settings))
+        {
+            _logger?.LogError("Settings unreadable at start; skipping save to avoid overwriting {FilePath} with defaults.", _filePath);
+            return;
+        }
+
         CancellationToken token;
         lock (_debounceLock)
         {
@@ -199,11 +231,32 @@ public class SettingsService
     /// </remarks>
     public EyeCtrlSettings Load()
     {
-        if (!File.Exists(_filePath)) return new EyeCtrlSettings();
+        // D13: tell "genuinely absent" and "corrupt" (below, unchanged) apart from "could not be
+        // read right now" — a brief AV/indexer lock, or a cooperating writer's atomic replace.
+        // ReadFileTextGuarded resolves absence under the writer mutex (so a replace in progress
+        // can never be mistaken for a missing file) and retries a transient read failure; it
+        // throws only once every bounded attempt has failed to even get bytes off disk.
+        string? json;
+        try
+        {
+            json = ReadFileTextGuarded();
+        }
+        catch (Exception ex)
+        {
+            // Unlike the catch below, there is no parsed data here to blame on corruption — this
+            // is exactly the gap ExitSequencePlan's unconditional exit save would otherwise wipe
+            // the owner's real file through. Defaults are returned so the App can still run (its
+            // only input device), but marked so Save/SaveDebounced refuse to persist them.
+            _logger?.LogError(ex, "Settings unreadable at start ({FilePath}); loading defaults that will NOT be persisted.", _filePath);
+            var tainted = new EyeCtrlSettings();
+            MarkUnreadableAtLoad(tainted);
+            return tainted;
+        }
+
+        if (json is null) return new EyeCtrlSettings(); // genuinely absent, observed under the mutex: first run
 
         try
         {
-            var json = File.ReadAllText(_filePath);
             var migratedJson = RunPreDeserializeMigrations(json);
             if (!ReferenceEquals(json, migratedJson))
             {
@@ -271,6 +324,62 @@ public class SettingsService
             return new EyeCtrlSettings();
         }
     }
+
+    /// <summary>
+    /// D13: resolves "absent" vs. "unreadable" under the settings writer mutex, bounded (see
+    /// <see cref="LoadReadAttempts"/>/<see cref="LoadMutexWait"/>/<see cref="LoadRetryBackoff"/>).
+    /// </summary>
+    /// <returns>The file's raw text, or <c>null</c> when the file is genuinely absent — observed
+    /// while holding the writer mutex, so no cooperating writer (<see cref="Save"/>,
+    /// <see cref="SaveSupervisionEnabled"/>) can be mid-replace at that instant.</returns>
+    /// <exception cref="IOException">Every bounded attempt failed: either the mutex was never
+    /// acquired (a writer held it throughout) or the read itself kept throwing
+    /// <see cref="IOException"/>/<see cref="UnauthorizedAccessException"/> (e.g. an antivirus or
+    /// indexer scan) even while the mutex was held. The caller must not treat this as "absent".
+    /// </exception>
+    private string? ReadFileTextGuarded()
+    {
+        Exception? lastError = null;
+        for (var attempt = 0; attempt < LoadReadAttempts; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(LoadRetryBackoff);
+
+            using var mutex = new Mutex(false, _writerMutexName);
+            var owned = false;
+            try
+            {
+                try { owned = mutex.WaitOne(LoadMutexWait); }
+                catch (AbandonedMutexException) { owned = true; } // prior holder died; we own it now
+
+                if (!owned) continue; // a cooperating writer is mid-replace; retry
+
+                try
+                {
+                    if (!File.Exists(_filePath)) return null; // genuinely absent, under the mutex
+                    return File.ReadAllText(_filePath);
+                }
+                catch (IOException ex) { lastError = ex; }
+                catch (UnauthorizedAccessException ex) { lastError = ex; }
+            }
+            finally
+            {
+                if (owned) { try { mutex.ReleaseMutex(); } catch { } }
+            }
+        }
+
+        throw lastError ?? new IOException($"Could not acquire the settings writer mutex to read {_filePath}.");
+    }
+
+    /// <summary>Marks a <see cref="EyeCtrlSettings"/> instance as loaded from defaults because the
+    /// real file could not be read (D13) — never because it was absent or corrupt. Keyed by
+    /// instance, not by <see cref="SettingsService"/> instance, so a save through any other
+    /// <see cref="SettingsService"/> pointed at the same model (e.g. a DI-resolved instance saving
+    /// what a startup-local instance loaded) still refuses to persist it.</summary>
+    private static void MarkUnreadableAtLoad(EyeCtrlSettings settings) =>
+        UnreadableAtLoad.AddOrUpdate(settings, UnreadableMarker);
+
+    private static bool IsUnreadableAtLoad(EyeCtrlSettings settings) =>
+        UnreadableAtLoad.TryGetValue(settings, out _);
 
     private EyeCtrlSettings? TryDeserializeWholeGraph(string json)
     {
@@ -654,6 +763,14 @@ public class SettingsService
     /// </remarks>
     public void Save(EyeCtrlSettings settings)
     {
+        // D13: a direct Save() call — e.g. ExitSequencePlan's unconditional save on every normal
+        // exit — must refuse exactly like SaveDebounced, or the exit path becomes the wipe.
+        if (IsUnreadableAtLoad(settings))
+        {
+            _logger?.LogError("Settings unreadable at start; skipping save to avoid overwriting {FilePath} with defaults.", _filePath);
+            return;
+        }
+
         // Validate before saving (preserved from pre-ownership behavior).
         var validationErrors = settings.Validate();
         if (validationErrors.Count > 0)

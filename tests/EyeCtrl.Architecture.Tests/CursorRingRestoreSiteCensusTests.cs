@@ -137,15 +137,6 @@ public class CursorRingRestoreSiteCensusTests
     [
         new("App.xaml.cs", "ShowOverlays",
             "startup-only: shows every overlay once, unconditionally, before any Closed/unwind path can run"),
-        new("Diagnostics/SubPixel/ProbeHost.cs", "ShowRingIfVisible",
-            "contained by RestoreStep: SubPixelProbeCoordinator.cs wraps every restore step, this one " +
-            "included, in a try/catch that logs and swallows (T09 scope, ring 38a61b5c). Found EXACTLY " +
-            "ONCE is the point: T09's agreed shape is to test IsClosed itself (for its own skip log) " +
-            "and then call CursorRingRestore.ShowIfOpen — once it does, this call site stops being a " +
-            "bare cursorCircle.Show() at all, this entry finds zero matches, and DELETE it then (review-02: " +
-            "an inline IsClosed guard WITHOUT routing through ShowIfOpen is still a bare Show() call " +
-            "this scan would find, so the entry must stay — with its reason rewritten — rather than " +
-            "being deleted in that case)."),
         new("Services/CursorRingRestore.cs", "ShowIfOpen",
             "review-01 finding 3: this IS the guard. Every other site in this file is reached by " +
             "routing through ShowIfOpen, so ShowIfOpen's OWN body is the one place a bare " +

@@ -28,12 +28,12 @@ public class SettingsServiceDebounceTests : IDisposable
         // Not saved yet immediately
         Check.That(File.Exists(_tempFile)).IsFalse();
 
-        // Wait for the debounced save (500ms debounce + file I/O) to land — poll instead of a
-        // fixed delay so a slow/loaded CI runner doesn't flake.
-        await WaitForFileAsync(TestContext.Current.CancellationToken);
+        // Poll until Load() reports the written value, not just that the file exists (D10): on a
+        // slow/loaded CI runner the file can exist for an instant before Load() sees the
+        // debounced content, which a File.Exists-only wait can't tell apart from a genuine miss.
+        var loaded = await WaitForValueAsync(999, TestContext.Current.CancellationToken);
 
         Check.That(File.Exists(_tempFile)).IsTrue();
-        var loaded = _service.Load();
         Check.That(loaded.Dwell.FixationDetectionMs).IsEqualTo(999);
     }
 
@@ -58,14 +58,6 @@ public class SettingsServiceDebounceTests : IDisposable
         // write an intermediate value first, so we must wait for the final value.
         var loaded = await WaitForValueAsync(300, TestContext.Current.CancellationToken);
         Check.That(loaded.Dwell.FixationDetectionMs).IsEqualTo(300);
-    }
-
-    // Polls for the debounced save to produce the file (up to ~5s), returning as soon as it
-    // appears. Deterministic on slow CI runners, unlike a fixed Task.Delay.
-    private async Task WaitForFileAsync(CancellationToken ct)
-    {
-        for (var i = 0; i < 100 && !File.Exists(_tempFile); i++)
-            await Task.Delay(50, ct);
     }
 
     // Polls until the persisted FixationDetectionMs reaches the expected final value (up to ~5s).

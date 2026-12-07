@@ -132,7 +132,7 @@ public class UiAccessBandTests
     {
         WpfApplicationGate.EnsureApplicationWithTokens();
 
-        var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        var ring = InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
         var indicator = InvisibleTestWindow.Prepare(new ManualSelectionGazeIndicatorWindow());
         var reads = 0;
         try
@@ -345,7 +345,7 @@ public class UiAccessBandTests
     public void ADemotedRing_FallsBackOnce_WithoutRepairingTheOrder()
     {
         WpfApplicationGate.EnsureApplicationWithTokens();
-        using var rig = FallbackRig.Create(InvisibleTestWindow.Prepare(new CursorCircleWindow()), 1, 2);
+        using var rig = FallbackRig.Create(InvisibleTestWindow.PrepareRing(new CursorCircleWindow()), 1, 2);
 
         rig.Window.Show();
         Pump();
@@ -611,7 +611,7 @@ public class UiAccessBandTests
             .Contains(typeof(CursorCircleWindow).FullName, typeof(SplashWindow).FullName);
 
         var note = InvisibleTestWindow.Prepare(new NoteWindow("c9f2-repair"));
-        var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        var ring = InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
         try
         {
             Check.WithCustomMessage(
@@ -695,12 +695,12 @@ public class UiAccessBandTests
     private static IEnumerable<(string Name, OverlayWindow Window)> CreateOverlays()
     {
         yield return (nameof(ToolbarWindow), InvisibleTestWindow.Prepare(new ToolbarWindow()));
-        yield return (nameof(CursorCircleWindow), InvisibleTestWindow.Prepare(new CursorCircleWindow()));
+        yield return (nameof(CursorCircleWindow), InvisibleTestWindow.PrepareRing(new CursorCircleWindow()));
         yield return (nameof(ManualSelectionOverlayWindow),
             InvisibleTestWindow.Prepare(new ManualSelectionOverlayWindow()));
         yield return (nameof(ActionMenuWindow), InvisibleTestWindow.Prepare(new ActionMenuWindow()));
         yield return (nameof(KeyboardWindow), InvisibleTestWindow.Prepare(new KeyboardWindow()));
-        yield return (nameof(ActivationButtonWindow), InvisibleTestWindow.Prepare(new ActivationButtonWindow()));
+        yield return (nameof(ActivationButtonWindow), new ActivationButtonWindow());
         yield return (nameof(GlassBackdropWindow),
             InvisibleTestWindow.PrepareOffScreen(new GlassBackdropWindow()));
         yield return (nameof(PauseIndicatorWindow), InvisibleTestWindow.Prepare(new PauseIndicatorWindow()));

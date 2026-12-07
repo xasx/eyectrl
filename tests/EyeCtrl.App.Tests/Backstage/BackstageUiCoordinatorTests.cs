@@ -647,7 +647,7 @@ public class BackstageUiCoordinatorTests
     public void ExitTeardown_ClosingTheRingBeforeTheMenu_DoesNotShowTheClosedRing(
         string cardId, string choiceId, string expectedSource)
     {
-        var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        var ring = InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
         var ringClosed = false;
         var ringShown = false;
         RingShowProbe probe;
@@ -705,7 +705,7 @@ public class BackstageUiCoordinatorTests
     [StaFact(Timeout = 30000)]
     public void NormalClose_WithALiveRingWindow_StillRestoresTheRing()
     {
-        var ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        var ring = InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
         try
         {
             ring.Show();

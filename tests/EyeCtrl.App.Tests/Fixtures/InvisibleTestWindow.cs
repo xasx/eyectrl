@@ -28,6 +28,14 @@ using EyeCtrl.App.Overlays;
 /// </para>
 ///
 /// <para>
+/// <see cref="PrepareRing"/> is the cursor ring's recipe: <c>CursorCircleWindow</c> writes its own
+/// Opacity (the quiet look in its constructor, the pin in <c>SetPinned</c>), so the Opacity = 0
+/// recipe cannot be trusted to keep it hidden. The ring is parked at -30000 instead and tagged
+/// OFF-SCREEN, which the runtime monitor judges by rectangle rather than trusting the tag. No
+/// skip: a ring that loses its position is an offence, not a reason to skip.
+/// </para>
+///
+/// <para>
 /// <see cref="PrepareCloaked{T}"/> is for a window whose product code DOES write its own Opacity
 /// (<c>ActivationButtonWindow</c> fades in on <c>ShowAt</c>; no test needs this today: its window tests never call
 /// <c>Show()</c> and must NOT create the handle early, see below), and for every non-layered
@@ -59,6 +67,8 @@ internal static class InvisibleTestWindow
     /// Opacity 0 and no activation, applied before the first show. Returns the window.
     /// Throws for a non-layered window (<c>AllowsTransparency=False</c>): Opacity = 0 paints
     /// nothing only on a layered window, so this recipe would leave the window fully visible.
+    /// Throws for <see cref="CursorCircleWindow"/>: it writes its own Opacity, so use
+    /// <see cref="PrepareRing"/> instead.
     /// </summary>
     internal static T Prepare<T>(T window) where T : Window
     {
@@ -67,9 +77,40 @@ internal static class InvisibleTestWindow
                 $"{window.GetType().Name} is not layered (AllowsTransparency=False): Opacity = 0 " +
                 "paints nothing only on a layered window. Use PrepareCloaked (and its stay-cloaked seam).");
 
+        // The ring raises its own Opacity (the quiet look, then the pin) after this recipe has set
+        // it to 0, and the runtime monitor TRUSTS this recipe's tag — so the recipe would leave a
+        // shown ring visible without a report. Refuse it before any show and name the working
+        // recipe. The completeness pin in InvisibleTestWindowTests also fails a source that tries
+        // it, so a test catches this even where the runtime throw is not reached.
+        if (window is CursorCircleWindow)
+            throw new InvalidOperationException(
+                $"{window.GetType().Name} writes its own Opacity (the quiet and pinned looks), so " +
+                "Opacity = 0 cannot hide it. Use InvisibleTestWindow.PrepareRing(window): off-screen, with no skip.");
+
         window.Opacity = 0;
         window.ShowActivated = false;
         RuntimeWindowMonitor.MarkPrepared(window);
+        return window;
+    }
+
+    /// <summary>
+    /// The cursor ring's recipe: parked at -30000 before its first show, no activation, and tagged
+    /// OFF-SCREEN, so <see cref="RuntimeWindowMonitor"/> judges it by its RECTANGLE — never by the
+    /// Opacity recipe's trusted tag. <c>CursorCircleWindow</c> writes its own Opacity (the quiet
+    /// look in the constructor, the pin in <c>SetPinned</c>), so Opacity = 0 is not what hides it;
+    /// setting it as well is only a second layer for a ring a future test might move before showing.
+    /// There is no skip: -30000 is off every monitor, the same position the glass-backdrop probes
+    /// use. Unlike the backdrop there is no <c>PositionForShow</c> seam: a test that updates the
+    /// ring's position before showing it relies on the off-screen tag (judged by rectangle), not on
+    /// a trusted tag, and a ring that lands on a monitor is reported.
+    /// </summary>
+    internal static CursorCircleWindow PrepareRing(CursorCircleWindow window)
+    {
+        window.Opacity = 0;
+        window.ShowActivated = false;
+        window.Left = -30000;
+        window.Top = -30000;
+        RuntimeWindowMonitor.MarkPrepared(window, offScreen: true);
         return window;
     }
 

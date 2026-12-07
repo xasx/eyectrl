@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Interop;
 using EyeCtrl.App.Overlays;
 using EyeCtrl.App.Tests.Fixtures;
 using NFluent;
@@ -31,6 +32,44 @@ public class InvisibleTestWindowTests
 {
     private static string Product(string relative) =>
         File.ReadAllText(Path.Combine(SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App", relative.Replace('/', Path.DirectorySeparatorChar)));
+
+    private static string? ProductFileOrNull(string relative)
+    {
+        var path = Path.Combine(SourceScanner.RepoRoot().FullName, "src", "EyeCtrl.App", relative.Replace('/', Path.DirectorySeparatorChar));
+        return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>The window's code file: <c>.xaml.cs</c> for a XAML window, <c>.cs</c> for a code-built one.</summary>
+    private static string ProductCode(string stem) =>
+        ProductFileOrNull($"{stem}.xaml.cs") ?? ProductFileOrNull($"{stem}.cs")
+        ?? throw new FileNotFoundException($"Neither {stem}.xaml.cs nor {stem}.cs exists in src/EyeCtrl.App");
+
+    private static HashSet<string> WindowTypes() =>
+        typeof(CursorCircleWindow).Assembly.GetTypes()
+            .Where(t => typeof(Window).IsAssignableFrom(t) && t.IsClass && !t.IsAbstract)
+            .Select(t => t.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The test sources the completeness pin derives from (the helper's own tests and the guard are excluded).</summary>
+    private static IEnumerable<(string Relative, string Text)> TestSources()
+    {
+        var project = Path.Combine(SourceScanner.RepoRoot().FullName, "tests", "EyeCtrl.App.Tests");
+        foreach (var path in Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(project, path).Replace('\\', '/');
+            if (relative.StartsWith("obj/", StringComparison.Ordinal) || relative.StartsWith("bin/", StringComparison.Ordinal)) continue;
+            if (relative is "NoVisibleTestWindowGuardTests.cs" or "Fixtures/InvisibleTestWindow.cs" or "InvisibleTestWindowTests.cs") continue;
+            yield return (relative, File.ReadAllText(path));
+        }
+    }
+
+    // `new SolidColorBrush(...) { Opacity = … }` is an INNER element's opacity inside an object
+    // initializer, not the window's own. Blank those bodies before applying the own-write pattern.
+    private static readonly Regex ObjectInitializer = new(
+        @"\bnew\s+[\w.<>]+\s*(?:\([^;{}]*\))?\s*\{(?<body>[^{}]*)\}", RegexOptions.Compiled);
+
+    private static string StripObjectInitializerBodies(string code) =>
+        ObjectInitializer.Replace(code, m => m.Value[..m.Value.IndexOf('{')] + "{" + new string(' ', m.Groups["body"].Length) + "}");
 
     private static void AssertPrepared(Window window)
     {
@@ -158,6 +197,60 @@ public class InvisibleTestWindowTests
         finally { window.Close(); }
     }
 
+    /// <summary>
+    /// D9: the ring's recipe is off-screen, not Opacity = 0 (the product writes its own Opacity).
+    /// Nothing is shown: the assertions read the prepared state and the OFF-SCREEN tag's judgement.
+    /// A ring that loses the position is an offence, so this direct pin is the M2 teeth.
+    /// </summary>
+    [StaFact]
+    public void PrepareRing_PositionsTheRingOffEveryMonitor_AndKeepsTheOpacityLayer()
+    {
+        WpfApplicationGate.EnsureApplicationWithTokens();
+        var ring = new CursorCircleWindow();
+        try
+        {
+            InvisibleTestWindow.PrepareRing(ring);
+
+            Check.WithCustomMessage("the ring must be parked off every monitor")
+                .That(ring.Left).IsStrictlyLessThan(-10000.0);
+            Check.That(ring.Top).IsStrictlyLessThan(-10000.0);
+            Check.That(ring.ShowActivated).IsFalse();
+            Check.WithCustomMessage("the second layer: Opacity = 0").That(ring.Opacity).IsEqualTo(0.0);
+            Check.That(ring.IsVisible).IsFalse();
+
+            // The tag must be the OFF-SCREEN one, judged by the rectangle — never the trusted Opacity tag.
+            var handle = new WindowInteropHelper(ring).EnsureHandle();
+            var facts = RuntimeWindowMonitor.Read(handle, requireOnMonitor: true);
+            Check.WithCustomMessage("the ring must not carry the trusted Opacity tag").That(facts.Prepared).IsFalse();
+            Check.WithCustomMessage("the ring must be off every monitor").That(facts.OnMonitor).IsFalse();
+        }
+        finally { ring.Close(); }
+    }
+
+    /// <summary>
+    /// D9's runtime half: Prepare refuses the ring before any show (the source pin is the other half).
+    /// A refused Prepare must not have applied the Opacity recipe.
+    /// </summary>
+    [StaFact]
+    public void Prepare_RefusesTheCursorRing_SoOpacityZeroCanNeverClaimToHideIt()
+    {
+        WpfApplicationGate.EnsureApplicationWithTokens();
+        var ring = new CursorCircleWindow();
+        try
+        {
+            InvalidOperationException? ex = null;
+            try { InvisibleTestWindow.Prepare(ring); }
+            catch (InvalidOperationException e) { ex = e; }
+
+            Check.That(ex).IsNotNull();
+            Check.That(ex!.Message).Contains("writes its own Opacity").And.Contains("PrepareRing");
+            Check.WithCustomMessage("the refused Prepare must not have set Opacity = 0 (the Opacity recipe)")
+                .That(ring.Opacity).IsEqualTo(CursorCircleWindow.FreeLookQuietOpacity);
+            Check.That(ring.IsVisible).IsFalse();
+        }
+        finally { ring.Close(); }
+    }
+
     [StaFact]
     public void ToolbarTestHelpers_NewBoundToolbar_ReturnsAnInvisiblePreparedWindow()
     {
@@ -191,10 +284,14 @@ public class InvisibleTestWindowTests
     // ---- the assumption Opacity = 0 rests on: product code never raises the window's own Opacity ----------
 
     /// <summary>
-    /// Every window type the tests prepare with <c>Opacity = 0</c>
-    /// (<see cref="InvisibleTestWindow.Prepare{T}" />), with its product path stem (no extension).
-    /// SettingsWindow is the one outside <c>Overlays/</c>; it joined the list when
-    /// <c>SettingsWindowHandleTests</c> started showing the real window prepared (review-08 L3).
+    /// Every window type the tests prepare with the Opacity recipe
+    /// (<see cref="InvisibleTestWindow.Prepare{T}" />) and whose product code never writes its own
+    /// Opacity, with its product path stem (no extension). SettingsWindow is the one outside
+    /// <c>Overlays/</c>. NoteWindow is deliberately NOT here: it writes its own window Opacity
+    /// (<c>NoteWindow.xaml.cs:949</c>) and is the one named classification in
+    /// <see cref="PrepareExceptions"/>. The completeness pin below derives the types the tests
+    /// actually hand to Prepare and requires them to be here or classified, so this list cannot
+    /// silently miss a type again (D9: CursorCircleWindow was missing).
     /// </summary>
     private static readonly (string Name, string Stem)[] OpacityPreparedWindows =
     [
@@ -206,10 +303,40 @@ public class InvisibleTestWindowTests
         ("KeyboardWindow", "Overlays/KeyboardWindow"),
         ("PauseIndicatorWindow", "Overlays/PauseIndicatorWindow"),
         ("ManualSelectionGazeIndicatorWindow", "Overlays/ManualSelectionGazeIndicatorWindow"),
+        ("ManualSelectionOverlayWindow", "Overlays/ManualSelectionOverlayWindow"),
         ("BackstageWindow", "Overlays/BackstageWindow"),
         ("SummonCueWindow", "Overlays/SummonCueWindow"),
         ("SettingsWindow", "Views/SettingsWindow"),
+        ("BlockedInputBannerWindow", "Overlays/BlockedInputBannerWindow"),
+        ("CalibrationWindow", "Overlays/CalibrationWindow"),
+        ("CaregiverAlertWindow", "Overlays/CaregiverAlertWindow"),
+        ("DriftNoticeWindow", "Overlays/DriftNoticeWindow"),
+        ("FirstRunGuideWindow", "Overlays/FirstRunGuideWindow"),
+        ("LagMarkWindow", "Overlays/LagMarkWindow"),
+        ("ModesMenuWindow", "Overlays/ModesMenuWindow"),
+        ("NoteMovePreviewWindow", "Overlays/NoteMovePreviewWindow"),
+        ("NoteNoticeWindow", "Overlays/NoteNoticeWindow"),
+        ("NotePlaceHereWindow", "Overlays/NotePlaceHereWindow"),
+        ("QuickActionsGridWindow", "Overlays/QuickActionsGridWindow"),
+        ("SplashWindow", "Overlays/SplashWindow"),
+        ("StatusCardWindow", "Overlays/StatusCardWindow"),
     ];
+
+    /// <summary>
+    /// Types the tests hand to Prepare that are NOT in <see cref="OpacityPreparedWindows"/>, each with
+    /// the reason and the exact removal trigger. One entry per TYPE, never per site; an entry that is
+    /// no longer seen fails the completeness pin, so the table cannot rot. The pin asserts this table
+    /// is exactly the one known-pending note entry: a new exemption is a decision, not a bucket.
+    /// </summary>
+    private static readonly Dictionary<string, string> PrepareExceptions = new(StringComparer.Ordinal)
+    {
+        ["NoteWindow"] =
+            "known pending — sticky team ticket: NoteWindow writes its own window Opacity " +
+            "(NoteWindow.xaml.cs:949, UpdateMoveDim sets Opacity = 1.0), so a shown note prepared by " +
+            "Opacity = 0 can paint as soon as that write runs. The note tests are the sticky team's: " +
+            "this entry must go when they move to an off-screen or cloaked recipe, and it must not be " +
+            "replaced by another Opacity exemption.",
+    };
 
     // `Opacity = ...` with no receiver (the window's own), `this.Opacity`, or an animation / SetValue of `OpacityProperty` on the
     // window itself (also with a qualified property name). Elements inside the window (`Banner.Opacity`, `x.Opacity`) have a receiver.
@@ -259,10 +386,84 @@ public class InvisibleTestWindowTests
         var ownWrite = OwnOpacityWrite;
         foreach (var (name, stem) in OpacityPreparedWindows)
         {
-            var code = NoVisibleTestWindowGuardTests.StripCommentsAndStrings(Product($"{stem}.xaml.cs"));
-            Check.WithCustomMessage($"{name}.xaml.cs writes the window's own Opacity: Opacity = 0 no longer hides it in a test")
+            var code = NoVisibleTestWindowGuardTests.StripCommentsAndStrings(File.ReadAllText(ProductCode(stem)));
+            // A window's code also builds INNER elements; `new SolidColorBrush(...) { Opacity = … }`
+            // is an element's opacity, not the window's. Blank object-initializer bodies first
+            // (NotePlaceHereWindow has one), then apply the own-write pattern.
+            code = StripObjectInitializerBodies(code);
+            Check.WithCustomMessage($"{name} writes the window's own Opacity: Opacity = 0 no longer hides it in a test")
                 .That(ownWrite.IsMatch(code)).IsFalse();
         }
+    }
+
+    /// <summary>
+    /// The completeness ratchet for D9: every window type the tests hand to the Opacity recipe must be
+    /// declared in <see cref="OpacityPreparedWindows"/>, or carry one named classification with a
+    /// removal trigger. The derived set is a source scan (wrapped construction, or a same-member
+    /// <c>Prepare(window)</c>); known limit: a type reached only through another file's helper or a
+    /// cross-member field is not followed — the shipped helper calls resolve to declared types.
+    /// </summary>
+    [Fact]
+    public void TheOpacityPreparedWindowsList_CoversEveryTypeTheTestsHandToPrepare()
+    {
+        var declared = OpacityPreparedWindows.Select(w => w.Name).ToHashSet(StringComparer.Ordinal);
+        var seen = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (relative, text) in TestSources())
+            foreach (var (type, member, line) in NoVisibleTestWindowGuardTests.OpacityPreparedWindowUses(text))
+            {
+                if (type == nameof(Window)) continue;      // a plain Window has no product type to classify
+                if (!seen.TryGetValue(type, out var sites)) seen[type] = sites = [];
+                sites.Add($"{relative}:{line} {member}");
+            }
+
+        var unclassified = seen.Keys
+            .Where(t => !declared.Contains(t) && !PrepareExceptions.ContainsKey(t))
+            .OrderBy(t => t, StringComparer.Ordinal)
+            .ToList();
+        Check.WithCustomMessage(
+                "A test hands a window type to InvisibleTestWindow.Prepare, but the type is neither in " +
+                "OpacityPreparedWindows nor a named classification. The Opacity = 0 recipe is only safe while " +
+                "the product never rewrites the window's Opacity: add the type to OpacityPreparedWindows (with " +
+                "its stem) or classify it with a reason and a removal trigger. Types: " +
+                string.Join("; ", unclassified.Select(t => $"{t} ({string.Join(", ", seen[t])})")))
+            .That(unclassified).IsEmpty();
+
+        foreach (var (type, reason) in PrepareExceptions)
+        {
+            Check.WithCustomMessage($"classification '{type}' needs a reason").That(reason.Length).IsStrictlyGreaterThan(20);
+            Check.WithCustomMessage($"classification '{type}' names a type no test hands to Prepare: remove it")
+                .That(seen.ContainsKey(type)).IsTrue();
+            Check.WithCustomMessage($"classification '{type}' must be a real App window type")
+                .That(WindowTypes()).Contains(type);
+        }
+
+        // The single known-pending entry is a deliberate decision, not a bucket: keep it exact.
+        var exceptionTypes = PrepareExceptions.Keys.ToList();
+        Check.WithCustomMessage(
+                "PrepareExceptions grew beyond the one known-pending note entry: each further exemption needs its own decision")
+            .That(exceptionTypes).HasSize(1);
+        Check.That(exceptionTypes[0]).IsEqualTo("NoteWindow");
+    }
+
+    /// <summary>
+    /// The ring-specific half of the ratchet: <c>CursorCircleWindow</c> writes its own Opacity, so no test
+    /// may hand it to Prepare. The helper also throws at runtime; this pin fails a source even when the
+    /// offending test is filtered out of the run. <c>PrepareRing</c> is the only accepted recipe.
+    /// </summary>
+    [Fact]
+    public void NoTest_PreparesTheCursorRingWithTheOpacityRecipe()
+    {
+        var sites = new List<string>();
+        foreach (var (relative, text) in TestSources())
+            foreach (var (type, member, line) in NoVisibleTestWindowGuardTests.OpacityPreparedWindowUses(text))
+                if (type == nameof(CursorCircleWindow))
+                    sites.Add($"{relative}:{line} {member}");
+
+        Check.WithCustomMessage(
+                "A test hands CursorCircleWindow to InvisibleTestWindow.Prepare: the ring writes its own Opacity " +
+                "(quiet and pinned), so Opacity = 0 cannot hide it. Use InvisibleTestWindow.PrepareRing(ring): " +
+                "off-screen, with no skip. Sites: " + string.Join("; ", sites))
+            .That(sites).IsEmpty();
     }
 
     [Fact]
@@ -280,27 +481,49 @@ public class InvisibleTestWindowTests
     }
 
     [Fact]
-    public void TheWindowsPreparedByOpacity_AreDeclaredLayeredInXaml()
+    public void TheWindowsPreparedByOpacity_AreDeclaredLayered()
     {
+        // NoteMovePreviewWindow, NoteNoticeWindow and NotePlaceHereWindow are code-built (no .xaml):
+        // they declare AllowsTransparency = true in their constructor. Everything else keeps it in XAML.
         foreach (var (name, stem) in OpacityPreparedWindows)
-            Check.WithCustomMessage($"{name}.xaml must keep AllowsTransparency=\"True\"")
-                .That(Product($"{stem}.xaml")).Contains("AllowsTransparency=\"True\"");
+        {
+            var xaml = ProductFileOrNull($"{stem}.xaml");
+            if (xaml is not null)
+            {
+                Check.WithCustomMessage($"{name}.xaml must keep AllowsTransparency=\"True\"")
+                    .That(File.ReadAllText(xaml)).Contains("AllowsTransparency=\"True\"");
+                continue;
+            }
+
+            Check.WithCustomMessage($"{name} is code-built: its constructor must keep AllowsTransparency = true")
+                .That(File.ReadAllText(ProductCode(stem))).Contains("AllowsTransparency = true");
+        }
     }
 
     [Fact]
     public void TheWindowsPreparedByOpacity_HaveNoWindowOpacityAnimationSetterOrTriggerInXaml()
     {
         // The C# pins cannot see XAML: a Loaded storyboard, a style Setter or a trigger could raise the window's
-        // Opacity after the show. The root element's own attributes, any <Setter Property="Opacity"> and any
-        // animation whose TargetProperty names Opacity are rejected (element-level Opacity="0.9" attributes are fine).
+        // Opacity after the show. A <Setter Property="Opacity"> is rejected outright. An animation is only a
+        // window-opacity animation when it has NO Storyboard.TargetName: a named target is an element INSIDE the
+        // window (SplashWindow's reveal), which the Opacity = 0 recipe does not care about. Code-built windows
+        // have no XAML to scan.
         foreach (var (name, stem) in OpacityPreparedWindows)
         {
-            var xaml = Regex.Replace(Product($"{stem}.xaml"), @"<!--.*?-->", "", RegexOptions.Singleline);
+            var path = ProductFileOrNull($"{stem}.xaml");
+            if (path is null) continue;
+            var xaml = Regex.Replace(File.ReadAllText(path), @"<!--.*?-->", "", RegexOptions.Singleline);
             var root = Regex.Match(xaml, @"<(?![?!/])[^>]*>", RegexOptions.Singleline).Value;
             Check.WithCustomMessage($"{name}.xaml: the root element sets Opacity").That(Regex.IsMatch(root, @"\sOpacity\s*=")).IsFalse();
-            Check.WithCustomMessage($"{name}.xaml: a Setter targets Opacity").That(Regex.IsMatch(xaml, @"Property\s*=\s*""Opacity""")).IsFalse();
-            Check.WithCustomMessage($"{name}.xaml: an animation targets Opacity")
-                .That(Regex.IsMatch(xaml, @"TargetProperty\s*=\s*""[^""]*Opacity")).IsFalse();
+            Check.WithCustomMessage($"{name}.xaml: a Setter targets Opacity")
+                .That(Regex.IsMatch(xaml, @"<Setter\b[^>]*\bProperty\s*=\s*""Opacity""")).IsFalse();
+            foreach (Match animation in Regex.Matches(xaml, @"<(?:Double|Thickness|Color|Point)Animation(?:UsingKeyFrames)?\b[^>]*>", RegexOptions.Singleline))
+            {
+                var element = animation.Value;
+                if (!Regex.IsMatch(element, @"TargetProperty\s*=\s*""[^""]*Opacity")) continue;
+                Check.WithCustomMessage($"{name}.xaml: an animation targets the window's own Opacity: {element}")
+                    .That(Regex.IsMatch(element, @"Storyboard\.TargetName\s*=")).IsTrue();
+            }
         }
     }
 

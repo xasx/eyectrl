@@ -70,8 +70,8 @@ internal sealed class SupervisionSetupEnabledState
     /// <see cref="EnabledAtOpen"/> rather than trust a defaulted <c>false</c>.</summary>
     public bool ResolveForSave(bool current)
     {
-        // MUTANT-9 (D13 fixup #B proof): trusts a possibly-marked probe unconditionally.
-        var onDisk = _settingsService.Load().Supervision.Enabled;
+        var probe = _settingsService.Load();
+        var onDisk = SettingsService.WasUnreadableAtLoad(probe) ? EnabledAtOpen : probe.Supervision.Enabled;
         return SupervisionSetupSave.ResolveEnabled(current, EnabledAtOpen, onDisk);
     }
 }

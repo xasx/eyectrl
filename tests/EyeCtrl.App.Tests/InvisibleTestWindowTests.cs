@@ -334,8 +334,8 @@ public class InvisibleTestWindowTests
             "known pending — sticky team ticket: NoteWindow writes its own window Opacity " +
             "(NoteWindow.xaml.cs:949, UpdateMoveDim sets Opacity = 1.0), so a shown note prepared by " +
             "Opacity = 0 can paint as soon as that write runs. The note tests are the sticky team's: " +
-            "this entry must go when they move to an off-screen or cloaked recipe, and it must not be " +
-            "replaced by another Opacity exemption.",
+            "this entry must go when NoteWindow stops writing its own Opacity (then add it to " +
+            "OpacityPreparedWindows); it must not be replaced by another Opacity exemption.",
     };
 
     // `Opacity = ...` with no receiver (the window's own), `this.Opacity`, or an animation / SetValue of `OpacityProperty` on the

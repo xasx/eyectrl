@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Interop;
 using EyeCtrl.App.Overlays;
 using EyeCtrl.App.Tests.Fixtures;
+using EyeCtrl.Core.Models;
 using NFluent;
 using Xunit;
 
@@ -388,10 +389,46 @@ public class InvisibleTestWindowTests
     }
 
     /// <summary>
+    /// The behavioural half for the note window, which redraws itself on every state change: a prepared
+    /// note stays at Opacity 0 through every state. The source pin above sees only a direct write in the
+    /// window's own file; this also catches one that reaches a redraw through a base class or a helper.
+    /// A write from <c>NoteManager</c> is outside both. The window is never shown.
+    /// </summary>
+    [StaFact]
+    public void APreparedNoteWindow_StaysAtOpacityZero_ThroughEveryState()
+    {
+        WpfApplicationGate.EnsureApplicationWithTokens();
+        var note = InvisibleTestWindow.Prepare(new NoteWindow("opacity-states"));
+        try
+        {
+            void Step(string name, Action act)
+            {
+                act();
+                Check.WithCustomMessage($"NoteWindow raised its own Opacity on '{name}': Opacity = 0 no longer hides it in a test")
+                    .That(note.Opacity).IsEqualTo(0.0);
+            }
+
+            Step("loaded", () => note.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)));
+            Step("edit", () => note.SetState(NoteState.Edit));
+            Step("text", () => note.SetText("note"));
+            Step("text size", () => note.SetTextSize(36));
+            Step("display", () => note.SetState(NoteState.Display));
+            Step("controls revealed", () => note.SetRevealed(true));
+            Step("controls hidden", () => note.SetRevealed(false));
+            Step("badge", () => note.SetBadge(2));
+            Step("move", () => note.SetState(NoteState.Move));
+            Check.WithCustomMessage("the Move redraw did not run, so this test would prove nothing")
+                .That(note.CardBorderForTest!.Opacity).IsEqualTo(0.6);
+            Step("move left", () => note.SetState(NoteState.Display));
+            Step("undo chip", () => note.SetState(NoteState.PendingUndo));
+        }
+        finally { note.Close(); }
+    }
+
+    /// <summary>
     /// The completeness ratchet for D9: every window type the tests hand to the Opacity recipe must be
-    /// declared in <see cref="OpacityPreparedWindows"/>, or carry one named classification with a
-    /// removal trigger. The derived set is a source scan (wrapped construction, or a same-member
-    /// <c>Prepare(window)</c>); known limit: a type reached only through another file's helper or a
+    /// declared in <see cref="OpacityPreparedWindows"/>. The derived set is a source scan (wrapped
+    /// construction, or a same-member <c>Prepare(window)</c>); known limit: a type reached only through another file's helper or a
     /// cross-member field is not followed — the shipped helper calls resolve to declared types.
     /// </summary>
     [Fact]

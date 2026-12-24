@@ -1328,7 +1328,7 @@ public class NoVisibleTestWindowGuardTests
     /// Every window TYPE a test source hands to the Opacity recipe (<see cref="InvisibleTestWindow.Prepare{T}"/>):
     /// a construction wrapped in <c>Prepare</c>, or a window constructed in the same member and passed to
     /// <c>Prepare(window)</c> by name. <c>InvisibleTestWindowTests</c>' completeness pin requires each of
-    /// these types to be in <c>OpacityPreparedWindows</c> or carry a named classification. Known limits: a
+    /// these types to be in <c>OpacityPreparedWindows</c>. Known limits: a
     /// type that reaches <c>Prepare</c> only through another file's helper (<c>BuildSettingsWindow()</c>,
     /// <c>CreateCalibrationWindow()</c>) or through a cross-member field is not followed (the shipped helper
     /// calls resolve to types the list already declares); nor is a target-typed <c>new()</c>, a

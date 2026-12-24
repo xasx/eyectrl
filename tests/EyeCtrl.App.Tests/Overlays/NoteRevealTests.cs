@@ -408,9 +408,9 @@ public class NoteRevealTests
     [InlineData(48.0)]
     public void TheOwnerKeyboardSweep_HoldsForTheReservedAndTheAtRestRect(double size)
     {
-        // The owner's real keyboard at F17's 1.75 key size — MEASURED from the real window:
-        // 1642 x 736 DIP on the letters page, 1641.2 x 862.5 on Fn (the sweep uses 1642 for
-        // both, 0.8 DIP conservative) — the 140 DIP toolbar's yield and the plain top/bottom
+        // The owner's keyboard at F17's 1.75 key size: 736 DIP high on the letters page and 862.5
+        // on Fn. The sweep uses 1642 DIP at x 139 for both: the letters page's width before #399
+        // (1793 since), 0.8 DIP wider than Fn — the 140 DIP toolbar's yield and the plain top/bottom
         // docks, over the anchor grid the old sweep used.
         // Display NEVER reads the keyboard: the avoid list is passed here only to prove that the
         // placement stays the pre-ladder derivation inside the 80 DIP inset (B's yielding margin

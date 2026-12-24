@@ -744,8 +744,8 @@ public class NoteWindow : OverlayWindow
     internal TextBlock? MoveHintTextForTest => _moveHintText;
 
     /// <summary>Test accessors (sitting 9 F1): the card's own drawn pieces, whose opacity is the
-    /// Move dim — and the window's own Opacity, which is always 1.0 so it cannot multiply the
-    /// hint grey.</summary>
+    /// Move dim. The window's own Opacity is never written, so it cannot multiply the hint
+    /// grey.</summary>
     internal Border? CardBorderForTest => _cardBorder;
     internal Border? ContentBorderForTest => _contentBorder;
 

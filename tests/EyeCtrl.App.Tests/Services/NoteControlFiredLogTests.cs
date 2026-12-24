@@ -134,6 +134,30 @@ public class NoteControlFiredLogTests
     }
 
     [StaFact]
+    public void Edit_UsesItsClosedControlToken()
+    {
+        var (manager, logger) = MakeManager();
+        DpiHelper.Initialize(2.0, 2.0);
+        try
+        {
+            manager.CreateNoteAt(new PhysicalPoint(1600, 1000));
+            var id = manager.ActiveNotes[0].Id;
+            manager.Apply(new NoteAppend("saved"));
+            manager.FinishEdit(id, commit: true); // Display: ✎ ↕ ✕
+
+            ArmThenHold(manager, NoteTestBench.CellCentre(manager, id, 0), 0); // ✎ → Edit
+            Check.That(manager.IsEditing).IsTrue();
+            Check.That(manager.ActiveNotes[0].State).IsEqualTo(NoteState.Edit);
+            Check.That(logger.Lines).HasSize(1);
+            var (level, line) = logger.Lines[0];
+            Check.That(level).IsEqualTo(LogLevel.Information);
+            Check.WithCustomMessage("the ✎ dwell must log control=edit")
+                .That(line).Contains("control=edit");
+        }
+        finally { DpiHelper.Initialize(1.0, 1.0); manager.Dispose(); }
+    }
+
+    [StaFact]
     public void ACaretakerTouch_DoesNotLog_ItHasNoDwellOrGazeDistance()
     {
         var (manager, logger) = MakeManager();

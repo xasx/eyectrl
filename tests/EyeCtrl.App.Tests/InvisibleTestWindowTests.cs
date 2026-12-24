@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Interop;
 using EyeCtrl.App.Overlays;
 using EyeCtrl.App.Tests.Fixtures;
+using EyeCtrl.Core.Models;
 using NFluent;
 using Xunit;
 
@@ -287,11 +288,9 @@ public class InvisibleTestWindowTests
     /// Every window type the tests prepare with the Opacity recipe
     /// (<see cref="InvisibleTestWindow.Prepare{T}" />) and whose product code never writes its own
     /// Opacity, with its product path stem (no extension). SettingsWindow is the one outside
-    /// <c>Overlays/</c>. NoteWindow is deliberately NOT here: it writes its own window Opacity
-    /// (<c>NoteWindow.xaml.cs:949</c>) and is the one named classification in
-    /// <see cref="PrepareExceptions"/>. The completeness pin below derives the types the tests
-    /// actually hand to Prepare and requires them to be here or classified, so this list cannot
-    /// silently miss a type again (D9: CursorCircleWindow was missing).
+    /// <c>Overlays/</c>; NoteWindow is code-built (no XAML). The completeness pin below derives
+    /// the types the tests actually hand to Prepare and requires them to be here, so this list
+    /// cannot silently miss a type again (D9: CursorCircleWindow was missing).
     /// </summary>
     private static readonly (string Name, string Stem)[] OpacityPreparedWindows =
     [
@@ -317,6 +316,7 @@ public class InvisibleTestWindowTests
         ("NoteMovePreviewWindow", "Overlays/NoteMovePreviewWindow"),
         ("NoteNoticeWindow", "Overlays/NoteNoticeWindow"),
         ("NotePlaceHereWindow", "Overlays/NotePlaceHereWindow"),
+        ("NoteWindow", "Overlays/NoteWindow"),
         ("QuickActionsGridWindow", "Overlays/QuickActionsGridWindow"),
         ("SplashWindow", "Overlays/SplashWindow"),
         ("StatusCardWindow", "Overlays/StatusCardWindow"),
@@ -325,18 +325,10 @@ public class InvisibleTestWindowTests
     /// <summary>
     /// Types the tests hand to Prepare that are NOT in <see cref="OpacityPreparedWindows"/>, each with
     /// the reason and the exact removal trigger. One entry per TYPE, never per site; an entry that is
-    /// no longer seen fails the completeness pin, so the table cannot rot. The pin asserts this table
-    /// is exactly the one known-pending note entry: a new exemption is a decision, not a bucket.
+    /// no longer seen fails the completeness pin, so the table cannot rot. The table must stay EMPTY:
+    /// a new exemption needs its own decision.
     /// </summary>
-    private static readonly Dictionary<string, string> PrepareExceptions = new(StringComparer.Ordinal)
-    {
-        ["NoteWindow"] =
-            "known pending — sticky team ticket: NoteWindow writes its own window Opacity " +
-            "(NoteWindow.xaml.cs:949, UpdateMoveDim sets Opacity = 1.0), so a shown note prepared by " +
-            "Opacity = 0 can paint as soon as that write runs. The note tests are the sticky team's: " +
-            "this entry must go when NoteWindow stops writing its own Opacity (then add it to " +
-            "OpacityPreparedWindows); it must not be replaced by another Opacity exemption.",
-    };
+    private static readonly Dictionary<string, string> PrepareExceptions = new(StringComparer.Ordinal);
 
     // `Opacity = ...` with no receiver (the window's own), `this.Opacity`, or an animation / SetValue of `OpacityProperty` on the
     // window itself (also with a qualified property name). Elements inside the window (`Banner.Opacity`, `x.Opacity`) have a receiver.
@@ -389,7 +381,7 @@ public class InvisibleTestWindowTests
             var code = NoVisibleTestWindowGuardTests.StripCommentsAndStrings(File.ReadAllText(ProductCode(stem)));
             // A window's code also builds INNER elements; `new SolidColorBrush(...) { Opacity = … }`
             // is an element's opacity, not the window's. Blank object-initializer bodies first
-            // (NotePlaceHereWindow has one), then apply the own-write pattern.
+            // (NotePlaceHereWindow and NoteWindow have one), then apply the own-write pattern.
             code = StripObjectInitializerBodies(code);
             Check.WithCustomMessage($"{name} writes the window's own Opacity: Opacity = 0 no longer hides it in a test")
                 .That(ownWrite.IsMatch(code)).IsFalse();
@@ -397,10 +389,46 @@ public class InvisibleTestWindowTests
     }
 
     /// <summary>
+    /// The behavioural half for the note window, which redraws itself on every state change: a prepared
+    /// note stays at Opacity 0 through every state. The source pin above sees only a direct write in the
+    /// window's own file; this also catches one that reaches a redraw through a base class or a helper.
+    /// A write from <c>NoteManager</c> is outside both. The window is never shown.
+    /// </summary>
+    [StaFact]
+    public void APreparedNoteWindow_StaysAtOpacityZero_ThroughEveryState()
+    {
+        WpfApplicationGate.EnsureApplicationWithTokens();
+        var note = InvisibleTestWindow.Prepare(new NoteWindow("opacity-states"));
+        try
+        {
+            void Step(string name, Action act)
+            {
+                act();
+                Check.WithCustomMessage($"NoteWindow raised its own Opacity on '{name}': Opacity = 0 no longer hides it in a test")
+                    .That(note.Opacity).IsEqualTo(0.0);
+            }
+
+            Step("loaded", () => note.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)));
+            Step("edit", () => note.SetState(NoteState.Edit));
+            Step("text", () => note.SetText("note"));
+            Step("text size", () => note.SetTextSize(36));
+            Step("display", () => note.SetState(NoteState.Display));
+            Step("controls revealed", () => note.SetRevealed(true));
+            Step("controls hidden", () => note.SetRevealed(false));
+            Step("badge", () => note.SetBadge(2));
+            Step("move", () => note.SetState(NoteState.Move));
+            Check.WithCustomMessage("the Move redraw did not run, so this test would prove nothing")
+                .That(note.CardBorderForTest!.Opacity).IsEqualTo(0.6);
+            Step("move left", () => note.SetState(NoteState.Display));
+            Step("undo chip", () => note.SetState(NoteState.PendingUndo));
+        }
+        finally { note.Close(); }
+    }
+
+    /// <summary>
     /// The completeness ratchet for D9: every window type the tests hand to the Opacity recipe must be
-    /// declared in <see cref="OpacityPreparedWindows"/>, or carry one named classification with a
-    /// removal trigger. The derived set is a source scan (wrapped construction, or a same-member
-    /// <c>Prepare(window)</c>); known limit: a type reached only through another file's helper or a
+    /// declared in <see cref="OpacityPreparedWindows"/>. The derived set is a source scan (wrapped
+    /// construction, or a same-member <c>Prepare(window)</c>); known limit: a type reached only through another file's helper or a
     /// cross-member field is not followed — the shipped helper calls resolve to declared types.
     /// </summary>
     [Fact]
@@ -421,13 +449,13 @@ public class InvisibleTestWindowTests
             .OrderBy(t => t, StringComparer.Ordinal)
             .ToList();
         Check.WithCustomMessage(
-                "A test hands a window type to InvisibleTestWindow.Prepare, but the type is neither in " +
-                "OpacityPreparedWindows nor a named classification. The Opacity = 0 recipe is only safe while " +
+                "A test hands a window type to InvisibleTestWindow.Prepare, but the type is not in " +
+                "OpacityPreparedWindows. The Opacity = 0 recipe is only safe while " +
                 "the product never rewrites the window's Opacity: if it never does, add the type to " +
                 "OpacityPreparedWindows (with its stem); if it does, that recipe cannot hide it — switch the " +
                 "test to InvisibleTestWindow.PrepareRing (CursorCircleWindow) or PrepareCloaked / an off-screen " +
-                "recipe (every other own-Opacity window), or classify it here with a reason and a removal " +
-                "trigger. Types: " +
+                "recipe (every other own-Opacity window). PrepareExceptions must stay empty: a new exemption " +
+                "needs its own decision. Types: " +
                 string.Join("; ", unclassified.Select(t => $"{t} ({string.Join(", ", seen[t])})")))
             .That(unclassified).IsEmpty();
 
@@ -443,11 +471,10 @@ public class InvisibleTestWindowTests
                 .That(WindowTypes()).Contains(type);
         }
 
-        // The single known-pending entry is a deliberate decision, not a bucket: keep it exact.
-        var exceptionTypes = PrepareExceptions.Keys.ToList();
+        // Any exemption is a deliberate decision, not a bucket: the table must stay empty.
         Check.WithCustomMessage(
-                "PrepareExceptions grew beyond the one known-pending note entry: each further exemption needs its own decision")
-            .That(exceptionTypes.Where(t => t != "NoteWindow")).IsEmpty();
+                "PrepareExceptions must stay empty: a new Opacity exemption needs its own decision")
+            .That(PrepareExceptions.Keys).IsEmpty();
     }
 
     /// <summary>
@@ -488,8 +515,9 @@ public class InvisibleTestWindowTests
     [Fact]
     public void TheWindowsPreparedByOpacity_AreDeclaredLayered()
     {
-        // NoteMovePreviewWindow, NoteNoticeWindow and NotePlaceHereWindow are code-built (no .xaml):
-        // they declare AllowsTransparency = true in their constructor. Everything else keeps it in XAML.
+        // NoteMovePreviewWindow, NoteNoticeWindow, NotePlaceHereWindow and NoteWindow are
+        // code-built (no .xaml): they declare AllowsTransparency = true in their constructor.
+        // Everything else keeps it in XAML.
         foreach (var (name, stem) in OpacityPreparedWindows)
         {
             var xaml = ProductFileOrNull($"{stem}.xaml");

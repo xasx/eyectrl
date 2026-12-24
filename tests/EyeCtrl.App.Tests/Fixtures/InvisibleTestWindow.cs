@@ -102,7 +102,8 @@ internal static class InvisibleTestWindow
     /// There is no skip: -30000 is off every monitor, the same position the glass-backdrop probes
     /// use. Unlike the backdrop there is no <c>PositionForShow</c> seam: a test that updates the
     /// ring's position before showing it relies on the off-screen tag (judged by rectangle), not on
-    /// a trusted tag, and a ring that lands on a monitor is reported.
+    /// a trusted tag. The monitor judges a SHOW event and whatever is still open at test end: a ring
+    /// shown off-screen, moved onto a monitor, then closed before the test ends is not reported.
     /// </summary>
     internal static CursorCircleWindow PrepareRing(CursorCircleWindow window)
     {

@@ -66,7 +66,7 @@ public class InvisibleTestWindowTests
     // `new SolidColorBrush(...) { Opacity = … }` is an INNER element's opacity inside an object
     // initializer, not the window's own. Blank those bodies before applying the own-write pattern.
     private static readonly Regex ObjectInitializer = new(
-        @"\bnew\s+[\w.<>]+\s*(?:\([^;{}]*\))?\s*\{(?<body>[^{}]*)\}", RegexOptions.Compiled);
+        @"\bnew\s+[\w.<>]+\s*(?:\([^;{}]*\))?\s*\{(?<body>[^{};]*)\}", RegexOptions.Compiled);
 
     private static string StripObjectInitializerBodies(string code) =>
         ObjectInitializer.Replace(code, m => m.Value[..m.Value.IndexOf('{')] + "{" + new string(' ', m.Groups["body"].Length) + "}");
@@ -423,8 +423,11 @@ public class InvisibleTestWindowTests
         Check.WithCustomMessage(
                 "A test hands a window type to InvisibleTestWindow.Prepare, but the type is neither in " +
                 "OpacityPreparedWindows nor a named classification. The Opacity = 0 recipe is only safe while " +
-                "the product never rewrites the window's Opacity: add the type to OpacityPreparedWindows (with " +
-                "its stem) or classify it with a reason and a removal trigger. Types: " +
+                "the product never rewrites the window's Opacity: if it never does, add the type to " +
+                "OpacityPreparedWindows (with its stem); if it does, that recipe cannot hide it — switch the " +
+                "test to InvisibleTestWindow.PrepareRing (CursorCircleWindow) or PrepareCloaked / an off-screen " +
+                "recipe (every other own-Opacity window), or classify it here with a reason and a removal " +
+                "trigger. Types: " +
                 string.Join("; ", unclassified.Select(t => $"{t} ({string.Join(", ", seen[t])})")))
             .That(unclassified).IsEmpty();
 
@@ -433,6 +436,9 @@ public class InvisibleTestWindowTests
             Check.WithCustomMessage($"classification '{type}' needs a reason").That(reason.Length).IsStrictlyGreaterThan(20);
             Check.WithCustomMessage($"classification '{type}' names a type no test hands to Prepare: remove it")
                 .That(seen.ContainsKey(type)).IsTrue();
+            Check.WithCustomMessage($"classification '{type}': the product no longer writes the window's own Opacity: move it to OpacityPreparedWindows and delete this entry")
+                .That(OwnOpacityWrite.IsMatch(StripObjectInitializerBodies(
+                    NoVisibleTestWindowGuardTests.StripCommentsAndStrings(File.ReadAllText(ProductCode($"Overlays/{type}")))))).IsTrue();
             Check.WithCustomMessage($"classification '{type}' must be a real App window type")
                 .That(WindowTypes()).Contains(type);
         }
@@ -441,8 +447,7 @@ public class InvisibleTestWindowTests
         var exceptionTypes = PrepareExceptions.Keys.ToList();
         Check.WithCustomMessage(
                 "PrepareExceptions grew beyond the one known-pending note entry: each further exemption needs its own decision")
-            .That(exceptionTypes).HasSize(1);
-        Check.That(exceptionTypes[0]).IsEqualTo("NoteWindow");
+            .That(exceptionTypes.Where(t => t != "NoteWindow")).IsEmpty();
     }
 
     /// <summary>
@@ -517,7 +522,7 @@ public class InvisibleTestWindowTests
             Check.WithCustomMessage($"{name}.xaml: the root element sets Opacity").That(Regex.IsMatch(root, @"\sOpacity\s*=")).IsFalse();
             Check.WithCustomMessage($"{name}.xaml: a Setter targets Opacity")
                 .That(Regex.IsMatch(xaml, @"<Setter\b[^>]*\bProperty\s*=\s*""Opacity""")).IsFalse();
-            foreach (Match animation in Regex.Matches(xaml, @"<(?:Double|Thickness|Color|Point)Animation(?:UsingKeyFrames)?\b[^>]*>", RegexOptions.Singleline))
+            foreach (Match animation in Regex.Matches(xaml, @"<\w[^>]*\bTargetProperty\s*=\s*""[^""]*Opacity[^>]*>", RegexOptions.Singleline))
             {
                 var element = animation.Value;
                 if (!Regex.IsMatch(element, @"TargetProperty\s*=\s*""[^""]*Opacity")) continue;

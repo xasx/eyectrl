@@ -71,6 +71,33 @@ public static class SupervisionComposition
         };
 
     /// <summary>
+    /// D13 fixup #G: runs <paramref name="reconcileRunKey"/> unless <paramref name="settings"/>
+    /// was unreadable at load (<see cref="SettingsService.WasUnreadableAtLoad"/>).
+    /// <c>General.StartOnBoot</c> defaults <c>false</c> on a tainted model, so reconciling against
+    /// it immediately would delete the owner's real <c>HKCU\…\Run\EyeCtrl</c> entry over a
+    /// transient startup read failure — even though the on-disk file still says <c>true</c>.
+    /// The live-toggle subscription (<see cref="ReconcileRunKeyOnStartOnBootChange"/>) is
+    /// unaffected: a real in-session <c>StartOnBoot</c> change still reconciles normally, because
+    /// that value came from the user's own action, not from a possibly-defaulted startup snapshot.
+    /// </summary>
+    /// <param name="settings">The startup snapshot the reconciler reads.</param>
+    /// <param name="reconcileRunKey">The reconciler to run (or skip).</param>
+    /// <param name="logSkip">Receives one line when the reconcile is skipped (production: Error —
+    /// install needs this line, and a mere skip must not read as healthy).</param>
+    public static void ReconcileRunKeyAtStartupUnlessUnreadable(
+        EyeCtrlSettings settings, Action reconcileRunKey, Action<string> logSkip)
+    {
+        if (SettingsService.WasUnreadableAtLoad(settings))
+        {
+            logSkip(
+                "Settings unreadable at start; skipping the startup StartOnBoot run-key reconcile "
+                + "to avoid deleting the owner's real autostart entry over a defaulted snapshot.");
+            return;
+        }
+        reconcileRunKey();
+    }
+
+    /// <summary>
     /// Ticket 07 (re-check addition A): the crash policy's presence predicate, produced HERE so the
     /// fault handler only calls it. A mutant forcing presence true/false (or dropping the freshness
     /// window) is then a composition-level mutation covered by tests, not untestable App glue.

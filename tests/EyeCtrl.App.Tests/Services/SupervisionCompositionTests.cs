@@ -135,6 +135,61 @@ public class SupervisionCompositionTests
         Check.That(registrar.Writes).ContainsExactly(false, true);
     }
 
+    // ── D13 fixup #G: a marked startup model must never reach the registrar ──────────────────
+
+    [Fact]
+    public void ReconcileRunKeyAtStartupUnlessUnreadable_MarkedSettings_NeverTouchesTheRegistrar()
+    {
+        // A model marked unreadable-at-load must never reach the registrar: its StartOnBoot
+        // defaults false, and reconciling against it would delete a real "true" Run key entry
+        // over a transient startup read failure — even though the file on disk still says true.
+        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_t_g_{Guid.NewGuid()}.json");
+        try
+        {
+            var mutexName = $"Local\\EyeCtrl.Settings.Writer.Test.{Guid.NewGuid():N}";
+            var seed = new EyeCtrlSettings();
+            seed.General.StartOnBoot = true; // the owner's real on-disk value
+            new SettingsService(path, SettingsWriter.App, mutexName).Save(seed);
+
+            EyeCtrlSettings settings;
+            using (var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                settings = new SettingsService(path, SettingsWriter.App, mutexName).Load();
+            }
+            Check.That(SettingsService.WasUnreadableAtLoad(settings)).IsTrue();
+            Check.That(settings.General.StartOnBoot).IsFalse(); // the defaulted value, confirming the premise
+
+            var registrar = new FakeStartupRegistrar();
+            var reconcile = SupervisionComposition.CreateRunKeyReconciler(
+                settings, registrar, () => true, isDevBuild: () => false);
+
+            var logged = new List<string>();
+            SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable(settings, reconcile, logged.Add);
+
+            Check.That(registrar.Writes).IsEmpty(); // SetStartOnBoot never called
+            Check.That(logged).HasSize(1);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ReconcileRunKeyAtStartupUnlessUnreadable_HealthySettings_StillReconciles()
+    {
+        // Regression: a normal startup must still reconcile exactly as today.
+        var settings = new EyeCtrlSettings();
+        settings.General.StartOnBoot = true;
+        settings.Supervision.Enabled = true;
+        var registrar = new FakeStartupRegistrar();
+        var reconcile = SupervisionComposition.CreateRunKeyReconciler(
+            settings, registrar, () => true, isDevBuild: () => false);
+
+        var logged = new List<string>();
+        SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable(settings, reconcile, logged.Add);
+
+        Check.That(registrar.Writes).ContainsExactly(false);
+        Check.That(logged).IsEmpty();
+    }
+
     [Fact]
     public void ProductionOverload_KeepsSelfRegistration_WhenNoLaunchOwnerExists()
     {

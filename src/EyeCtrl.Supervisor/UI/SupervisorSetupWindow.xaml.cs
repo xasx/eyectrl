@@ -366,9 +366,16 @@ public partial class SupervisorSetupWindow : Window
         try
         {
             // SettingsWriter.Supervisor => Save persists ONLY the Supervision section
-            // (re-reads disk under mutex, preserves all other sections).
+            // (re-reads disk under mutex, preserves all other sections). D13: Save now THROWS
+            // (rather than silently refusing) when _settings is the Supervisor's own
+            // unreadable-at-startup model — this catch is what turns that into "save-failed"
+            // instead of the window claiming success over a write that never happened.
             _settingsService.Save(_settings);
             StatusLabel.Text = _strings.T("supervisor.setup.saved");
+
+            // Let the host refresh the running loop with the saved supervision policy — only on
+            // success: a failed save must not make the running loop act as though it had saved.
+            _saveChanges(_settings);
         }
         catch (Exception ex)
         {
@@ -376,8 +383,5 @@ public partial class SupervisorSetupWindow : Window
             // Windows language for OS errors).
             StatusLabel.Text = _strings.T("supervisor.setup.save-failed", ex.Message);
         }
-
-        // Let the host refresh the running loop with the saved supervision policy.
-        _saveChanges(_settings);
     }
 }

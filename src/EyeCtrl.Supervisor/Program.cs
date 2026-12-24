@@ -248,6 +248,16 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
         _settingsService = new SettingsService(settingsPath, SettingsWriter.Supervisor);
         _settings = _settingsService.Load();
 
+        // D13 fixup #C: _settingsService has no ILogger<SettingsService> (constructed without
+        // one, same as the App), so Load()'s own LogError call was a no-op whenever this actually
+        // happened. Logging is up since SupervisorLoggingInitializer.Initialize above; do it here.
+        if (SettingsService.WasUnreadableAtLoad(_settings))
+        {
+            Log.Error(SettingsService.UnreadableAtLoadCause(_settings),
+                "Settings unreadable at start ({FilePath}); loading defaults that will NOT be persisted.",
+                settingsPath);
+        }
+
         // Resolve the app exe path (env override > sibling-of-supervisor-exe default).
         _appExePath = AppExePathResolver.Resolve();
         Log.Information("App exe path resolved to {AppExePath}.", _appExePath);

@@ -16,11 +16,14 @@ using EyeCtrl.Supervisor.Supervision;
 using EyeCtrl.Supervisor.UI;
 
 /// <summary>
-/// D13 follow-up (#2, install support 599632b6): a refused Save() must not tell the owner it
-/// saved. <c>OnSave</c>'s own try/catch already shows "supervisor.setup.save-failed" on any
-/// exception from <see cref="SettingsService.Save"/> — this pins that the new D13 throw (the
-/// on-disk baseline being unreadable, #1) actually reaches that existing catch, rather than being
-/// swallowed anywhere between. Built on an STA thread and NEVER shown (the fit tests' own rule).
+/// D13 follow-up: a refused Save() must not tell the owner it saved. <c>OnSave</c>'s own
+/// try/catch shows "supervisor.setup.save-failed" on any exception from
+/// <see cref="SettingsService.Save"/> — these tests pin that a D13 throw actually reaches that
+/// catch, from both directions: Save()'s own on-disk baseline read failing (fixup target #1's
+/// original scope), AND the Supervisor's OWN startup <c>_settings</c> — the one
+/// <see cref="SupervisorSetupWindow"/> is constructed with — being marked unreadable-at-load
+/// (fixup #A's actual scope: <c>Save</c> now throws on a marked model instead of silently
+/// returning). Built on an STA thread and NEVER shown (the fit tests' own rule).
 /// </summary>
 [Collection(SupervisorXamlCollection.Name)]
 public sealed class SupervisorSetupWindowSaveFailureTests : IDisposable
@@ -80,6 +83,44 @@ public sealed class SupervisorSetupWindowSaveFailureTests : IDisposable
             statusText: "");
     }
 
+    private static void InvokeOnSave(SupervisorSetupWindow window) =>
+        window.GetType().GetMethod("OnSave", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+
+    [Fact]
+    public void OnSave_WhenTheSupervisorsOwnStartupModelIsMarkedUnreadable_ShowsSaveFailed_NotSaved()
+    {
+        // Mirrors production exactly: Program.cs's `_settings = _settingsService.Load()` can come
+        // back marked (a transient startup read failure), and that SAME instance is what
+        // Program.cs later hands to `new SupervisorSetupWindow(_settings, ...)`. Before fixup #A,
+        // Save() refused this silently (log + return) and OnSave's try/catch never saw a reason
+        // to disagree with "saved".
+        var seed = new EyeCtrlSettings();
+        seed.Dwell.ActivationButtonDwellMs = 500;
+        new SettingsService(_settingsPath, SettingsWriter.App, _mutexName).Save(seed);
+        var originalBytes = File.ReadAllBytes(_settingsPath);
+
+        RunSta(() =>
+        {
+            var settingsService = new SettingsService(_settingsPath, SettingsWriter.Supervisor, _mutexName);
+
+            EyeCtrlSettings settings;
+            using (var lockHandle = new FileStream(_settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                settings = settingsService.Load(); // the Supervisor's own startup Load(), tainted
+            }
+            Check.That(SettingsService.WasUnreadableAtLoad(settings)).IsTrue();
+
+            var strings = StringTable.EmbeddedEnglish;
+            var window = BuildSetupWindow(settings, settingsService, strings);
+
+            InvokeOnSave(window);
+
+            Check.That(window.StatusLabel.Text).Not.IsEqualTo(strings.T("supervisor.setup.saved"));
+        });
+
+        Check.That(File.ReadAllBytes(_settingsPath)).IsEqualTo(originalBytes);
+    }
+
     [Fact]
     public void OnSave_WhenOnDiskBaselineUnreadable_ShowsSaveFailed_NotSaved_AndFileUntouched()
     {
@@ -90,19 +131,18 @@ public sealed class SupervisorSetupWindowSaveFailureTests : IDisposable
 
         RunSta(() =>
         {
-            // The seam is wired through ReadExistingFileWithRetry (Save's helper) only — it never
+            // The seam is wired through TryReadExistingFile (Save's helper) only — it never
             // touches ReadFileTextGuarded (Load's). So the SAME instance's Load() below, and the
             // window's own startup Load() inside SupervisionSetupEnabledState, both see the real
             // file; only OnSave's later Save() call meets the simulated transient failure.
             var settingsService = new SettingsService(
                 _settingsPath, SettingsWriter.Supervisor, _mutexName,
-                testRawFileReader: _ => throw new IOException("simulated transient read failure"));
+                testRawFileReader: _ => throw new IOException("simulated transient read failure"), testLoadFileReader: null);
             var settings = settingsService.Load();
             var strings = StringTable.EmbeddedEnglish;
             var window = BuildSetupWindow(settings, settingsService, strings);
 
-            var onSave = window.GetType().GetMethod("OnSave", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            onSave.Invoke(window, null);
+            InvokeOnSave(window);
 
             // Must not claim success: the exact failure text is OS/culture-dependent (it embeds
             // ex.Message), so the pin is "not the saved text", not a literal match.

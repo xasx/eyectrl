@@ -9,10 +9,12 @@ using EyeCtrl.Core.Settings;
 /// <summary>
 /// Reads one App-owned key from the raw settings file so the Supervisor can tell "the file says
 /// V" apart from "the file cannot be read". <c>SettingsService.Load()</c> answers a damaged or
-/// unparseable file with whole-file defaults without throwing, and it takes no writer mutex, so
-/// asking Load() would both show the wrong value exactly when something is already wrong and hold
-/// a read handle that fails the App's atomic save. <see cref="TryRead{T}"/> returns <c>null</c>
-/// when the answer cannot be told; the caller then acts on its last known value.
+/// unparseable file with whole-file defaults without throwing — exactly the wrong shape for a
+/// cheap single-key opportunistic read: Load() (D13) does take the writer mutex now, but it also
+/// parses/validates the whole file and bounded-retries, so asking Load() here would still be
+/// heavier and slower than this type needs, for no benefit — a single <c>null</c> ("can't tell")
+/// is all a caller that falls back to its last known value needs. <see cref="TryRead{T}"/> returns
+/// <c>null</c> when the answer cannot be told; the caller then acts on its last known value.
 /// </summary>
 /// <remarks>
 /// The read takes the settings writer mutex (<see cref="SettingsService.WriterMutexName"/>) with a

@@ -266,7 +266,11 @@ public partial class App : Application
             var startupRegistrar = _serviceProvider.GetRequiredService<IStartupRegistrar>();
             var reconcileRunKey = SupervisionComposition.CreateProductionRunKeyReconciler(
                 settings, startupRegistrar);
-            reconcileRunKey();
+
+            // D13 fixup #G: skip just the immediate reconcile when settings were unreadable at
+            // startup — see SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable.
+            SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable(
+                settings, reconcileRunKey, line => Log.Error("{RunKeyReconcile}", line));
 
             // Live-toggle: if StartOnBoot changes (Settings row or Supervisor request), apply immediately.
             SupervisionComposition.ReconcileRunKeyOnStartOnBootChange(settings, reconcileRunKey);
@@ -1178,6 +1182,17 @@ public partial class App : Application
             profile.ModeToken, _appDataDir, profile.Reason);
 
         var settings = tempSettingsService.Load();
+
+        // D13 fixup #C: tempSettingsService has no ILogger<SettingsService> (it is constructed
+        // above, before LoggingInitializer.Initialize runs), so Load()'s own LogError call was a
+        // no-op whenever this actually happened — the one line install support greps for after
+        // the first start of the next install. Logging is up by now; do it here instead.
+        if (SettingsService.WasUnreadableAtLoad(settings))
+        {
+            Log.Error(SettingsService.UnreadableAtLoadCause(settings),
+                "Settings unreadable at start ({FilePath}); loading defaults that will NOT be persisted.",
+                settingsFilePath);
+        }
 
         // Migrate settings for newly-introduced features. Once-only: the action list is
         // user-editable in Settings since 2026-08-17, so re-adding defaults every startup

@@ -131,9 +131,11 @@ internal static class ExitSequencePlan
         if (deps.ServiceProvider is { } services)
         {
             sequence.Add("stop gaze engine", () => services.GetRequiredService<GazeEngine>().Stop());
-            // Best-effort by design: Save throws on validation failure, and a failed final save
-            // must not cost the caller its remaining teardown (previously this throw skipped
-            // provider disposal, the mutex release and the log flush).
+            // Best-effort by design: Save throws on validation failure and (D13) on a model that
+            // was unreadable at startup — a failed final save must not cost the caller its
+            // remaining teardown (previously a throw here skipped provider disposal, the mutex
+            // release and the log flush). This step's own try/catch lives in ShutdownSequence.Run,
+            // not here: it logs the failure and keeps running every step after it.
             sequence.Add("save settings", () =>
                 services.GetRequiredService<SettingsService>().Save(services.GetRequiredService<EyeCtrlSettings>()));
             sequence.Add("persist adaptation state", () => services.GetRequiredService<AdaptationLearner>().Persist()); // best-effort (§11); never throws

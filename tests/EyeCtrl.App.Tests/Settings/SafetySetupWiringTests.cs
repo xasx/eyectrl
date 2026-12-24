@@ -128,6 +128,21 @@ public class SafetySetupWiringTests
     }
 
     [Fact]
+    public void TheStatusCardGate_AlsoChecksTheUnreadableAtLoadFlag()
+    {
+        // M9 (review-01 H6): MaybeRequest (pinned above) never actually sends the guide request
+        // for a marked session, so without this same 4th argument on the status-card gate, a
+        // marked session's status cards — which start only on the guide's eventual close — would
+        // wait forever for a guide that never opens.
+        var app = Squash(SourceScanner.StripComments(Read("src", "EyeCtrl.App", "App.xaml.cs")));
+
+        Check.WithCustomMessage("The status-card gate's ShouldPrompt call must also pass the D13 "
+                                + "unreadable-at-load flag.")
+            .That(app).Contains(
+                "if (SafetySetupStartup.ShouldPrompt( settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, SettingsService.WasUnreadableAtLoad(settings)))");
+    }
+
+    [Fact]
     public void TheGuideCalibrationLifecycle_StandsDownAndReclaimsTheGuideClaims_InStepWithTheFlag()
     {
         // Ruling D3 (PR-review n1): "Calibrate now" from the guide must not strand the guide's

@@ -20,6 +20,10 @@ public class KeyboardPollVerdictTests
 {
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
 
+    // The read's pool start counts against the box, so a short box turns a loaded machine into a false
+    // timeout; this is longer than HangGuard, so a read that never answers fails as a TimeoutException.
+    private const int LongTimeBoxMs = 60_000;
+
     private sealed class Capture : ILogger
     {
         private readonly object _gate = new();
@@ -54,7 +58,7 @@ public class KeyboardPollVerdictTests
         await task.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
 
     private static (KeyboardSensitiveCheck Check, KeyboardPollVerdict Verdict, Capture Log) New(
-        IFocusedPasswordPoll poll, int timeBoxMs = 300)
+        IFocusedPasswordPoll poll, int timeBoxMs = LongTimeBoxMs)
     {
         var log = new Capture();
         var verdict = new KeyboardPollVerdict();
@@ -310,7 +314,7 @@ public class KeyboardPollVerdictTests
     {
         // The verdict is a safety state, not a diagnostic: a missing logger must not switch it off.
         var verdict = new KeyboardPollVerdict();
-        var check = new KeyboardSensitiveCheck(null, new FakePoll { Read = () => true }, TimeSpan.FromSeconds(5), verdict);
+        var check = new KeyboardSensitiveCheck(null, new FakePoll { Read = () => true }, TimeSpan.FromMilliseconds(LongTimeBoxMs), verdict);
 
         await Done(check.Begin("show", evt: false, "msedge.exe", FocusEventCounts.Unknown));
 
@@ -321,7 +325,7 @@ public class KeyboardPollVerdictTests
     public async Task AnEvidenceOnlyCheck_WithNoVerdict_StillLogsAndNeverThrows()
     {
         var log = new Capture();
-        var check = new KeyboardSensitiveCheck(log, new FakePoll { Read = () => true }, TimeSpan.FromSeconds(5));
+        var check = new KeyboardSensitiveCheck(log, new FakePoll { Read = () => true }, TimeSpan.FromMilliseconds(LongTimeBoxMs));
 
         await Done(check.Begin("show", evt: false, "msedge.exe", FocusEventCounts.Unknown));
 

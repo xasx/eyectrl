@@ -176,12 +176,14 @@ public class KeyboardSensitiveCheckTests
     {
         var log = new Capture();
         using var release = new ManualResetEventSlim(false);
-        var poll = new FakePoll { Read = () => { release.Wait(TimeSpan.FromSeconds(60)); return null; } };
+        using var started = new ManualResetEventSlim(false);
+        var poll = new FakePoll { Read = () => { started.Set(); release.Wait(TimeSpan.FromSeconds(60)); return null; } };
         var check = New(log, poll, timeBoxMs: 50);
 
         try
         {
             await Done(check.Begin("show", evt: false, "msedge.exe", Counts));   // times out, read still hanging
+            Check.That(started.Wait(HangGuard, TestContext.Current.CancellationToken)).IsTrue();
             await Done(check.Begin("hide", evt: false, "msedge.exe", Counts));   // must not pile on a thread
 
             Check.That(poll.Reads).IsEqualTo(1);
@@ -357,13 +359,17 @@ public class KeyboardSensitiveCheckTests
         // the hung read really ends. The poll until read #2 is a hang guard, not a timing assertion.
         var log = new Capture();
         using var gate = new ManualResetEventSlim(false);
+        using var started = new ManualResetEventSlim(false);
         var reads = 0;
         var poll = new FakePoll
         {
             Read = () =>
             {
                 if (Interlocked.Increment(ref reads) == 1)
+                {
+                    started.Set();
                     gate.Wait(TimeSpan.FromSeconds(60));
+                }
                 return false;
             },
         };
@@ -372,6 +378,7 @@ public class KeyboardSensitiveCheckTests
         try
         {
             await Done(check.Begin("show", evt: false, "msedge.exe", Counts)); // times out, read 1 hangs
+            Check.That(started.Wait(HangGuard, TestContext.Current.CancellationToken)).IsTrue();
             await Done(check.Begin("hide", evt: false, "msedge.exe", Counts)); // must not start a second read
             Check.That(log.Messages().Last()).Contains("poll=busy");
             Check.That(poll.Reads).IsEqualTo(1);

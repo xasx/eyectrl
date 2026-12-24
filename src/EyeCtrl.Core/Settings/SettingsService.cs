@@ -66,12 +66,16 @@ public class SettingsService
     /// bounded wait <c>GuardedSettingsReader</c> uses for its single-key reads.</summary>
     private static readonly TimeSpan LoadMutexWait = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>Attempts at acquiring the mutex and reading the file before giving up as
-    /// transiently unreadable. Worst case ≈ attempts × wait + (attempts-1) × backoff
-    /// ≈ 3×250ms + 2×50ms = 850ms — bounded well under a second at App/Supervisor startup.</summary>
-    private const int LoadReadAttempts = 3;
+    /// <summary>Attempts at reading the file before giving up as transiently unreadable — shared by
+    /// <see cref="ReadFileTextGuarded"/> (Load, also bounded by <see cref="LoadMutexWait"/> per
+    /// attempt) and <see cref="ReadExistingFileWithRetry"/> (Save's on-disk baseline re-read,
+    /// already holding the writer mutex for the whole call, so only this backoff applies there).
+    /// Load's worst case ≈ attempts × wait + (attempts-1) × backoff ≈ 3×250ms + 2×50ms = 850ms;
+    /// Save's is ≈ (attempts-1) × backoff ≈ 100ms. Both bounded well under a second at
+    /// App/Supervisor startup or save.</summary>
+    private const int TransientReadAttempts = 3;
 
-    private static readonly TimeSpan LoadRetryBackoff = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan TransientReadBackoff = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsService"/> class.
@@ -109,14 +113,35 @@ public class SettingsService
     /// default.
     /// </remarks>
     internal SettingsService(string filePath, SettingsWriter writer, string writerMutexName, ILogger<SettingsService>? logger = null)
+        : this(filePath, writer, writerMutexName, testRawFileReader: null, logger)
+    {
+    }
+
+    /// <summary>
+    /// D13 test seam: lets a test force JUST the raw on-disk read
+    /// (<see cref="ReadExistingFileWithRetry"/>, <see cref="Save"/>'s baseline re-read) to throw a
+    /// transient IOException, without a real file lock — which, on Windows, also blocks the
+    /// subsequent atomic <c>File.Move(overwrite: true)</c> and so cannot isolate "the read failed"
+    /// from "the whole Save failed for an unrelated reason" (confirmed empirically: a
+    /// <see cref="FileShare.None"/> OR <see cref="FileShare.Delete"/> lock on the destination makes
+    /// the Move itself throw <see cref="UnauthorizedAccessException"/>). Per-instance, not static,
+    /// so parallel tests never share mutable state; <c>null</c> (every production constructor) uses
+    /// the real <see cref="File.ReadAllText(string)"/>.
+    /// </summary>
+    internal SettingsService(
+        string filePath, SettingsWriter writer, string writerMutexName,
+        Func<string, string>? testRawFileReader, ILogger<SettingsService>? logger = null)
     {
         // An empty name creates an unnamed mutex — no cross-process exclusion at all.
         ArgumentException.ThrowIfNullOrWhiteSpace(writerMutexName);
         _filePath = filePath;
         _writer = writer;
         _writerMutexName = writerMutexName;
+        _testRawFileReader = testRawFileReader;
         _logger = logger;
     }
+
+    private readonly Func<string, string>? _testRawFileReader;
 
     /// <summary>
     /// Saves settings to disk after a debounce delay. Repeated calls within <see cref="DebounceMs"/>
@@ -327,27 +352,32 @@ public class SettingsService
 
     /// <summary>
     /// D13: resolves "absent" vs. "unreadable" under the settings writer mutex, bounded (see
-    /// <see cref="LoadReadAttempts"/>/<see cref="LoadMutexWait"/>/<see cref="LoadRetryBackoff"/>).
+    /// <see cref="TransientReadAttempts"/>/<see cref="LoadMutexWait"/>/<see cref="TransientReadBackoff"/>).
     /// </summary>
     /// <returns>The file's raw text, or <c>null</c> when the file is genuinely absent — observed
     /// while holding the writer mutex, so no cooperating writer (<see cref="Save"/>,
     /// <see cref="SaveSupervisionEnabled"/>) can be mid-replace at that instant.</returns>
     /// <exception cref="IOException">Every bounded attempt failed: either the mutex was never
-    /// acquired (a writer held it throughout) or the read itself kept throwing
-    /// <see cref="IOException"/>/<see cref="UnauthorizedAccessException"/> (e.g. an antivirus or
-    /// indexer scan) even while the mutex was held. The caller must not treat this as "absent".
+    /// acquired (a writer held it throughout, or opening/waiting on it itself kept failing) or the
+    /// read itself kept throwing <see cref="IOException"/>/<see cref="UnauthorizedAccessException"/>
+    /// (e.g. an antivirus or indexer scan) even while the mutex was held. The caller must not treat
+    /// this as "absent".
     /// </exception>
     private string? ReadFileTextGuarded()
     {
         Exception? lastError = null;
-        for (var attempt = 0; attempt < LoadReadAttempts; attempt++)
+        for (var attempt = 0; attempt < TransientReadAttempts; attempt++)
         {
-            if (attempt > 0) Thread.Sleep(LoadRetryBackoff);
+            if (attempt > 0) Thread.Sleep(TransientReadBackoff);
 
-            using var mutex = new Mutex(false, _writerMutexName);
+            // review nit: the Mutex construction itself sits inside the retry's catch net — a
+            // constructor failure (e.g. a transient native handle error) is one more thing worth
+            // retrying, not a reason to skip every remaining attempt.
+            Mutex? mutex = null;
             var owned = false;
             try
             {
+                mutex = new Mutex(false, _writerMutexName);
                 try { owned = mutex.WaitOne(LoadMutexWait); }
                 catch (AbandonedMutexException) { owned = true; } // prior holder died; we own it now
 
@@ -361,13 +391,43 @@ public class SettingsService
                 catch (IOException ex) { lastError = ex; }
                 catch (UnauthorizedAccessException ex) { lastError = ex; }
             }
+            catch (Exception ex)
+            {
+                lastError = ex;
+            }
             finally
             {
-                if (owned) { try { mutex.ReleaseMutex(); } catch { } }
+                if (owned) { try { mutex!.ReleaseMutex(); } catch { } }
+                mutex?.Dispose();
             }
         }
 
         throw lastError ?? new IOException($"Could not acquire the settings writer mutex to read {_filePath}.");
+    }
+
+    /// <summary>
+    /// D13 follow-up (install support 599632b6): reads the on-disk baseline for
+    /// <see cref="MergeForWriter"/> with the same bounded retry, but without re-acquiring the
+    /// writer mutex — the caller (<see cref="Save"/>) already holds it for the whole
+    /// read-merge-write. A transient <see cref="IOException"/>/<see cref="UnauthorizedAccessException"/>
+    /// here must never be swallowed into "absent": for the Supervisor writer that defaults the
+    /// WHOLE on-disk baseline (see <see cref="MergeForWriter"/>'s Supervisor branch); for the App
+    /// writer it drops the raw Supervision overlay, letting the App's in-memory copy clobber it.
+    /// Throws after every attempt fails — the caller writes nothing, the same "throw, don't guess"
+    /// contract <see cref="SaveSupervisionEnabled"/> already has for its own baseline read.
+    /// </summary>
+    private string ReadExistingFileWithRetry()
+    {
+        var read = _testRawFileReader ?? File.ReadAllText;
+        Exception? lastError = null;
+        for (var attempt = 0; attempt < TransientReadAttempts; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(TransientReadBackoff);
+            try { return read(_filePath); }
+            catch (IOException ex) { lastError = ex; }
+            catch (UnauthorizedAccessException ex) { lastError = ex; }
+        }
+        throw lastError!;
     }
 
     /// <summary>Marks a <see cref="EyeCtrlSettings"/> instance as loaded from defaults because the
@@ -380,6 +440,18 @@ public class SettingsService
 
     private static bool IsUnreadableAtLoad(EyeCtrlSettings settings) =>
         UnreadableAtLoad.TryGetValue(settings, out _);
+
+    /// <summary>
+    /// Public query for callers outside this project (no <c>InternalsVisibleTo</c> grant to
+    /// EyeCtrl.App) that must behave differently on a tainted model — e.g. suppressing a one-time
+    /// prompt whose answers would be applied onto defaults and then never saved (D13 follow-up,
+    /// <c>SafetySetupStartup.ShouldPrompt</c>).
+    /// </summary>
+    /// <param name="settings">The instance a <see cref="Load"/> call returned.</param>
+    /// <returns>True when that <see cref="Load"/> could not read the real file (never because it
+    /// was absent or corrupt) — <see cref="Save"/>/<see cref="SaveDebounced"/> on this same
+    /// instance, on any <see cref="SettingsService"/>, will refuse to persist it.</returns>
+    public static bool WasUnreadableAtLoad(EyeCtrlSettings settings) => IsUnreadableAtLoad(settings);
 
     private EyeCtrlSettings? TryDeserializeWholeGraph(string json)
     {
@@ -790,11 +862,19 @@ public class SettingsService
             // Read the on-disk state RAW (not via Load()) for section preservation. Load() returns
             // all-defaults when the file fails validation, which would let this writer silently reset
             // a section it doesn't own but must preserve (spec, "Lost updates"). See MergeForWriter.
+            //
+            // D13 follow-up: a transient read failure here must NOT read as "absent". Before this
+            // fix, any IOException/UnauthorizedAccessException (an AV/indexer scan, same class Load()
+            // guards against) swallowed into onDiskRaw = null, and MergeForWriter then defaulted the
+            // WHOLE on-disk baseline for a Supervisor writer (SupervisorSetupWindow.OnSave), or
+            // dropped the raw Supervision overlay for an App writer — an immediate wipe, with no
+            // taint marker to catch it since Load() itself never failed. Retry, then throw and write
+            // nothing — the file is left untouched for the caller to retry, same contract
+            // SaveSupervisionEnabled already has for its own baseline read.
             string? onDiskRaw = null;
             if (File.Exists(_filePath))
             {
-                try { onDiskRaw = File.ReadAllText(_filePath); }
-                catch { onDiskRaw = null; } // unreadable -> treat as absent (can't preserve)
+                onDiskRaw = ReadExistingFileWithRetry();
             }
 
             var mergedJson = MergeForWriter(settings, onDiskRaw);

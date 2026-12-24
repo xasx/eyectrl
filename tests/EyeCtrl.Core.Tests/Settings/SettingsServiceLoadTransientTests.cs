@@ -132,6 +132,45 @@ public class SettingsServiceLoadTransientTests
     }
 
     [Fact]
+    public void Load_FileBrieflyLocked_RetriesPastTheBlip_ReturnsRealValue_NotTainted()
+    {
+        // Unlike the other locked-file tests above (locked for the WHOLE Load() call), this lock
+        // clears well inside the first retry backoff (20ms hold vs. the 50ms backoff) — proving
+        // the retry, not just the taint marker, is what lets a brief AV/indexer blip recover
+        // instead of being treated as unreadable.
+        var path = TempPath();
+        try
+        {
+            var mutexName = TestMutexName();
+            var seed = new EyeCtrlSettings();
+            seed.Dwell.ActivationButtonDwellMs = 500;
+            new SettingsService(path, SettingsWriter.App, mutexName).Save(seed);
+
+            using var locked = new ManualResetEventSlim(false);
+            var lockThread = new Thread(() =>
+            {
+                using var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                locked.Set();
+                Thread.Sleep(20);
+            });
+            lockThread.Start();
+            locked.Wait(TestContext.Current.CancellationToken);
+
+            var loaded = new SettingsService(path, SettingsWriter.App, mutexName).Load();
+            lockThread.Join();
+
+            Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(500);
+
+            // Not tainted: an ordinary edit afterwards must still persist.
+            loaded.Dwell.ActivationButtonDwellMs = 600;
+            new SettingsService(path, SettingsWriter.App, mutexName).Save(loaded);
+            var reloaded = new SettingsService(path, SettingsWriter.App, mutexName).Load();
+            Check.That(reloaded.Dwell.ActivationButtonDwellMs).IsEqualTo(600);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Load_UnlockedFileNeedingMigration_StillMigrates_NoDeadlockFromTheGuardedRead()
     {
         // Regression guard for the mutex scoping: ReadFileTextGuarded must fully release the

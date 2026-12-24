@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using EyeCtrl.Tests.TestSupport;
 
 /// <summary>
-/// D13 fixup #C: the Supervisor's startup <c>_settingsService</c> (Program.cs) is constructed
+/// D13: the Supervisor's startup <c>_settingsService</c> (Program.cs) is constructed
 /// with no <c>ILogger&lt;SettingsService&gt;</c>, same gap as the App's. The call site must log
 /// it itself, at Error, right after the startup <c>Load()</c>.
 /// </summary>

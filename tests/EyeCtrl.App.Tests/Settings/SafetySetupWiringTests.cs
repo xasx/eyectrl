@@ -130,7 +130,7 @@ public class SafetySetupWiringTests
     [Fact]
     public void TheStatusCardGate_AlsoChecksTheUnreadableAtLoadFlag()
     {
-        // M9 (review-01 H6): MaybeRequest (pinned above) never actually sends the guide request
+        // MaybeRequest (pinned above) never actually sends the guide request
         // for a marked session, so without this same 4th argument on the status-card gate, a
         // marked session's status cards — which start only on the guide's eventual close — would
         // wait forever for a guide that never opens.

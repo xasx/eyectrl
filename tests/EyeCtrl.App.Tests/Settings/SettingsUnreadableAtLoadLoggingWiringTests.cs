@@ -4,7 +4,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 
 /// <summary>
-/// D13 fixup #C: App.xaml.cs's startup <c>tempSettingsService</c> is constructed with no
+/// D13: App.xaml.cs's startup <c>tempSettingsService</c> is constructed with no
 /// <c>ILogger&lt;SettingsService&gt;</c> (before <c>LoggingInitializer.Initialize</c> runs), so
 /// <c>Load()</c>'s own <c>LogError</c> call is a no-op whenever this actually happens — the one
 /// line install support greps for after the first start of the next install was never written.

@@ -267,10 +267,10 @@ public partial class App : Application
             var reconcileRunKey = SupervisionComposition.CreateProductionRunKeyReconciler(
                 settings, startupRegistrar);
 
-            // D13 fixup #G: skip just the immediate reconcile when settings were unreadable at
-            // startup — see SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable.
-            SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable(
-                settings, reconcileRunKey, line => Log.Error("{RunKeyReconcile}", line));
+            // D13: a marked (unreadable-at-load) session is guarded INSIDE CreateRunKeyReconciler
+            // itself, so this call and every other caller that shares the same Action
+            // (SupervisorBringUp, SupervisionToggleService) get the same protection.
+            reconcileRunKey();
 
             // Live-toggle: if StartOnBoot changes (Settings row or Supervisor request), apply immediately.
             SupervisionComposition.ReconcileRunKeyOnStartOnBootChange(settings, reconcileRunKey);
@@ -1183,7 +1183,7 @@ public partial class App : Application
 
         var settings = tempSettingsService.Load();
 
-        // D13 fixup #C: tempSettingsService has no ILogger<SettingsService> (it is constructed
+        // D13: tempSettingsService has no ILogger<SettingsService> (it is constructed
         // above, before LoggingInitializer.Initialize runs), so Load()'s own LogError call was a
         // no-op whenever this actually happened — the one line install support greps for after
         // the first start of the next install. Logging is up by now; do it here instead.

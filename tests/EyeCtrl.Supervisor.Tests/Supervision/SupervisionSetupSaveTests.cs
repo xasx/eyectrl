@@ -144,7 +144,7 @@ public class SupervisionSetupSaveTests
         finally { File.Delete(path); }
     }
 
-    // ── D13 fixup #B: a marked (transiently-failed) probe must never defeat a healthy value ──
+    // ── D13: a marked (transiently-failed) probe must never defeat a healthy value ──────────
 
     [Fact]
     public void Constructor_IgnoresAMarkedProbe_FallsBackToTheKnownSnapshotValue()

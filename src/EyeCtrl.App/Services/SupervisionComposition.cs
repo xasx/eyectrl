@@ -47,6 +47,21 @@ public static class SupervisionComposition
                 return;
             }
 
+            // D13: a settings model marked unreadable-at-load defaults General.StartOnBoot to
+            // false. Reconciling against it would delete the owner's real HKCU\…\Run\EyeCtrl
+            // entry over a transient read failure — even though the file on disk still says
+            // true. This guard sits HERE, inside the shared reconciler itself, not just at the
+            // one startup call site: SupervisorBringUp and SupervisionToggleService both call
+            // this same Action on the toggle on/off and rollback paths, and every one of them
+            // needs the same protection (review-02 R1 — a per-call-site guard missed them).
+            if (SettingsService.WasUnreadableAtLoad(settings))
+            {
+                Serilog.Log.Error(
+                    "Settings unreadable at start; skipping the StartOnBoot run-key reconcile to "
+                    + "avoid deleting the owner's real autostart entry over a defaulted snapshot.");
+                return;
+            }
+
             startupRegistrar.SetStartOnBoot(StartOnBootPolicy.ShouldSelfRegister(
                 supervised: settings.Supervision.Enabled,
                 settings.General.StartOnBoot,
@@ -69,33 +84,6 @@ public static class SupervisionComposition
             if (e.PropertyName == nameof(GeneralSettings.StartOnBoot))
                 reconcileRunKey();
         };
-
-    /// <summary>
-    /// D13 fixup #G: runs <paramref name="reconcileRunKey"/> unless <paramref name="settings"/>
-    /// was unreadable at load (<see cref="SettingsService.WasUnreadableAtLoad"/>).
-    /// <c>General.StartOnBoot</c> defaults <c>false</c> on a tainted model, so reconciling against
-    /// it immediately would delete the owner's real <c>HKCU\…\Run\EyeCtrl</c> entry over a
-    /// transient startup read failure — even though the on-disk file still says <c>true</c>.
-    /// The live-toggle subscription (<see cref="ReconcileRunKeyOnStartOnBootChange"/>) is
-    /// unaffected: a real in-session <c>StartOnBoot</c> change still reconciles normally, because
-    /// that value came from the user's own action, not from a possibly-defaulted startup snapshot.
-    /// </summary>
-    /// <param name="settings">The startup snapshot the reconciler reads.</param>
-    /// <param name="reconcileRunKey">The reconciler to run (or skip).</param>
-    /// <param name="logSkip">Receives one line when the reconcile is skipped (production: Error —
-    /// install needs this line, and a mere skip must not read as healthy).</param>
-    public static void ReconcileRunKeyAtStartupUnlessUnreadable(
-        EyeCtrlSettings settings, Action reconcileRunKey, Action<string> logSkip)
-    {
-        if (SettingsService.WasUnreadableAtLoad(settings))
-        {
-            logSkip(
-                "Settings unreadable at start; skipping the startup StartOnBoot run-key reconcile "
-                + "to avoid deleting the owner's real autostart entry over a defaulted snapshot.");
-            return;
-        }
-        reconcileRunKey();
-    }
 
     /// <summary>
     /// Ticket 07 (re-check addition A): the crash policy's presence predicate, produced HERE so the

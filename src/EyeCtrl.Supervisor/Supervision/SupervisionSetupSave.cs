@@ -40,13 +40,13 @@ internal sealed class SupervisionSetupEnabledState
     /// makes <see cref="ResolveForSave"/> read the stale value as an in-window change and write
     /// it back — the exact failure this state object exists to prevent.
     /// <para>
-    /// D13 fixup #B: this probe re-read is a SEPARATE <see cref="SettingsService.Load"/> call from
+    /// D13: this probe re-read is a SEPARATE <see cref="SettingsService.Load"/> call from
     /// whatever loaded <paramref name="settings"/> at startup — it can hit its own transient
     /// failure independently and come back marked (<see cref="SettingsService.WasUnreadableAtLoad"/>),
     /// defaulting its <c>Supervision.Enabled</c> to false, EVEN WHEN <paramref name="settings"/>
     /// itself is perfectly healthy. Trusting that false would silently turn the owner's crash
     /// recovery off on the next save, and <see cref="SettingsService.Save"/>'s own tainted-model
-    /// guard (fixup #A) does not catch this — <paramref name="settings"/> was never marked. A
+    /// guard does not catch this — <paramref name="settings"/> was never marked. A
     /// marked probe is ignored; the window falls back to the value it already knows
     /// (<paramref name="settings"/>'s own), never persisting it unless the user also changes it.
     /// </para></param>
@@ -66,7 +66,7 @@ internal sealed class SupervisionSetupEnabledState
 
     /// <summary>Decides the enable value a save should persist: the user's in-window change wins;
     /// an untouched toggle adopts what is on disk NOW (re-read at save time) — unless that re-read
-    /// is itself marked unreadable-at-load (D13 fixup #B), in which case it falls back to
+    /// is itself marked unreadable-at-load (D13), in which case it falls back to
     /// <see cref="EnabledAtOpen"/> rather than trust a defaulted <c>false</c>.</summary>
     public bool ResolveForSave(bool current)
     {

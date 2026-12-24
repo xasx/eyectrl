@@ -61,9 +61,11 @@ public class SettingsService
     // (and the JSON schema / RootScalarProperties repair set) untouched, so there is nothing for
     // install's settings-key gate to chase. The value IS the cause (not a dummy marker): both
     // bootstrap call sites (App.xaml.cs, Supervisor's Program.cs) construct their startup
-    // SettingsService before logging is initialised, so they carry no ILogger<SettingsService> —
-    // WasUnreadableAtLoad/UnreadableAtLoadCause let them log it themselves, once logging is up,
-    // with the real exception attached (D13 fixup #C).
+    // SettingsService with no ILogger<SettingsService> — App.xaml.cs because logging isn't
+    // initialised yet at that point, Program.cs because its SettingsService is built without one
+    // regardless (Supervisor logging IS already up by then) — so Load()'s own _logger?.LogError
+    // is a no-op either way. WasUnreadableAtLoad/UnreadableAtLoadCause let both call sites log it
+    // themselves instead, with the real exception attached.
     private static readonly ConditionalWeakTable<EyeCtrlSettings, Exception> UnreadableAtLoad = new();
 
     /// <summary>How long one attempt waits for the writer mutex before concluding a cooperating
@@ -75,7 +77,7 @@ public class SettingsService
     /// <see cref="ReadFileTextGuarded"/> (Load, also bounded by <see cref="LoadMutexWait"/> per
     /// attempt) and <see cref="TryReadExistingFile"/> (Save's/SaveSupervisionEnabled's on-disk baseline re-read,
     /// already holding the writer mutex for the whole call, so only this backoff applies there).
-    /// D13 fixup #D: an AV/indexer file lock (the mutex itself is uncontended, so WaitOne returns
+    /// D13: an AV/indexer file lock (the mutex itself is uncontended, so WaitOne returns
     /// near-instantly) used to retry for only (attempts-1) × 50ms ≈ 100ms — far less bounded
     /// headroom than the mutex-contended case. <see cref="TransientReadBackoff"/> (below) is now
     /// large enough that EITHER failure mode gets roughly the same ~1s of retry budget: Load's
@@ -140,11 +142,11 @@ public class SettingsService
     /// <see cref="Load"/>'s own read is untouched by it, so a test can make a Save-time re-read
     /// fail while a window's own startup Load() still sees the real file.</param>
     /// <param name="testLoadFileReader">Overrides <see cref="ReadFileTextGuarded"/>'s read only —
-    /// <see cref="Save"/>'s baseline re-read is untouched by it. D13 fixup #F: lets a test throw
+    /// <see cref="Save"/>'s baseline re-read is untouched by it. Lets a test throw
     /// <see cref="UnauthorizedAccessException"/> while the file genuinely exists, the scenario a
     /// bare <c>File.Exists</c> check could never be made to reproduce (it swallows the exception
     /// and reports "absent" instead).</param>
-    /// <param name="testBeforeMigrationWriteBack">D13 fixup #J test seam: invoked (if set) right
+    /// <param name="testBeforeMigrationWriteBack">D13 test seam: invoked (if set) right
     /// before <see cref="MigrateUnderMutex"/>'s write-back, still holding the writer mutex — lets
     /// a test deterministically widen that protected window so a concurrent <see cref="Save"/> on
     /// another thread is forced to wait for it, instead of relying on incidental thread-scheduling
@@ -317,7 +319,7 @@ public class SettingsService
         if (json is null) return new EyeCtrlSettings(); // genuinely absent, observed under the mutex: first run
 
         // json is already migrated (and, if it changed, already written back) — ReadFileTextGuarded
-        // ran MigrateUnderMutex itself, still holding the writer mutex the read used (fixup #J).
+        // ran MigrateUnderMutex itself, still holding the writer mutex the read used.
         var migratedJson = json;
 
         try
@@ -384,7 +386,7 @@ public class SettingsService
     /// <see cref="TransientReadAttempts"/>/<see cref="LoadMutexWait"/>/<see cref="TransientReadBackoff"/>).
     /// </summary>
     /// <remarks>
-    /// D13 fixup #F: does NOT use <see cref="File.Exists(string)"/> to decide absence —
+    /// Does NOT use <see cref="File.Exists(string)"/> to decide absence —
     /// <c>File.Exists</c> swallows every exception and returns <c>false</c> for an ACCESS-denied
     /// file exactly as it does for a genuinely missing one (an ACL deny read, say). That false
     /// negative used to answer as "absent", returning an UNMARKED default model a later
@@ -411,7 +413,7 @@ public class SettingsService
         // helper below) — a test that needs Save unaffected while Load fails (or vice versa) can
         // set either independently. Most Load tests use a genuine OS-level lock instead (see
         // SettingsServiceLoadTransientTests.cs); the seam exists for the one case a lock cannot
-        // reach — UnauthorizedAccessException while the file genuinely exists (fixup #F).
+        // reach — UnauthorizedAccessException while the file genuinely exists.
         var read = _testLoadFileReader ?? File.ReadAllText;
         Exception? lastError = null;
         for (var attempt = 0; attempt < TransientReadAttempts; attempt++)
@@ -441,7 +443,7 @@ public class SettingsService
                 catch (IOException ex) { lastError = ex; continue; }
                 catch (UnauthorizedAccessException ex) { lastError = ex; continue; }
 
-                // D13 fixup #J: the migration write-back runs HERE, still holding the mutex the
+                // D13: the migration write-back runs HERE, still holding the mutex the
                 // read itself just used — not back in Load(), after the mutex was already
                 // released. Outside the mutex, this write could interleave with a concurrent
                 // Save()/SaveSupervisionEnabled()'s own read-merge-write and lose whichever side's
@@ -468,7 +470,7 @@ public class SettingsService
     /// <summary>
     /// Runs the pre-deserialize migrations and, if anything changed, writes the migrated JSON
     /// back — called only from <see cref="ReadFileTextGuarded"/>, while it still holds the writer
-    /// mutex (D13 fixup #J). A failed write-back is logged and never blocks the load: the migrated
+    /// mutex. A failed write-back is logged and never blocks the load: the migrated
     /// form is still returned for this session, and the file heals on the next organic Save.
     /// </summary>
     private string MigrateUnderMutex(string json)
@@ -502,7 +504,7 @@ public class SettingsService
     /// (see <see cref="MergeForWriter"/>'s Supervisor branch); for the App writer it drops the raw
     /// Supervision overlay; for <see cref="SaveSupervisionEnabled"/> it would write a file holding
     /// only <c>supervision.enabled</c>. Throws after every attempt fails — the caller writes
-    /// nothing. D13 fixup #F: like <see cref="ReadFileTextGuarded"/>, this does not use
+    /// nothing. Like <see cref="ReadFileTextGuarded"/>, this does not use
     /// <see cref="File.Exists(string)"/> — <c>FileNotFoundException</c>/<c>DirectoryNotFoundException</c>
     /// (checked before the general <c>IOException</c> catch, since both derive from it) are the
     /// only trustworthy "absent" signal; an access-denied file is retried, then thrown, never
@@ -549,11 +551,13 @@ public class SettingsService
     public static bool WasUnreadableAtLoad(EyeCtrlSettings settings) => IsUnreadableAtLoad(settings);
 
     /// <summary>
-    /// D13 fixup #C: the cause behind <see cref="WasUnreadableAtLoad"/>, for a caller that must log
-    /// it itself — both startup call sites construct their <see cref="SettingsService"/> before
-    /// logging is initialised, so <see cref="Load"/>'s own <c>_logger?.LogError</c> is a no-op
-    /// there (the gap this exists to close: the one line install support needs to grep for after
-    /// the first start of the next install was never actually written).
+    /// The cause behind <see cref="WasUnreadableAtLoad"/>, for a caller that must log it itself —
+    /// both startup call sites construct their <see cref="SettingsService"/> with no
+    /// <c>ILogger&lt;SettingsService&gt;</c> (App.xaml.cs because logging isn't initialised yet
+    /// there; the Supervisor's Program.cs regardless, even though its own logging is already up
+    /// by that point), so <see cref="Load"/>'s own <c>_logger?.LogError</c> is a no-op either way
+    /// (the gap this exists to close: the one line install support needs to grep for after the
+    /// first start of the next install was never actually written).
     /// </summary>
     /// <returns>The exception <see cref="Load"/> caught, or <c>null</c> when <paramref name="settings"/>
     /// was never marked.</returns>
@@ -933,7 +937,9 @@ public class SettingsService
     /// Validates and immediately saves settings to disk. Throws if validation fails.
     /// </summary>
     /// <param name="settings">The settings object to persist.</param>
-    /// <exception cref="InvalidOperationException">Thrown when settings fail validation.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when settings fail validation, or when
+    /// <paramref name="settings"/> is the model a <see cref="Load"/> call marked unreadable-at-load
+    /// (<see cref="WasUnreadableAtLoad"/>) — nothing is written in either case.</exception>
     /// <remarks>
     /// Single-writer ownership is enforced here: the file is re-read on disk under a cross-process
     /// mutex and sections the caller doesn't own are preserved, so a stale in-memory snapshot can
@@ -951,9 +957,10 @@ public class SettingsService
         // four report success after a save that never happened.
         if (IsUnreadableAtLoad(settings))
         {
+            var programName = _writer == SettingsWriter.Supervisor ? "the Supervisor" : "EyeCtrl";
             var ex = new InvalidOperationException(
-                "Settings were unreadable when this process started; nothing was saved, to avoid "
-                + "overwriting the file with defaults. Restart to retry.");
+                $"The settings file could not be read when {programName} started, so nothing was "
+                + $"saved. Restart {programName} to try again.");
             _logger?.LogError(ex, "Settings unreadable at start; refusing to save over {FilePath}.", _filePath);
             throw ex;
         }
@@ -985,7 +992,7 @@ public class SettingsService
             // dropped the raw Supervision overlay for an App writer — an immediate wipe, with no
             // taint marker to catch it since Load() itself never failed. Retry, then throw and write
             // nothing — the file is left untouched for the caller to retry, same contract
-            // SaveSupervisionEnabled already has for its own baseline read. D13 fixup #F:
+            // SaveSupervisionEnabled already has for its own baseline read.
             // TryReadExistingFile tells absence from unreadable itself (no File.Exists pre-check,
             // which would answer an ACL-denied file the same way as a genuinely missing one).
             var onDiskRaw = TryReadExistingFile();
@@ -1050,7 +1057,7 @@ public class SettingsService
             // Read the raw baseline: the whole point of this write is "one key changes, everything
             // else stays". An unreadable, unparseable, or non-object file has nothing safe to edit,
             // so fail instead of guessing — the file is left untouched for the caller to report.
-            // D13 fixup #F: TryReadExistingFile (bounded retry, then throw) replaces a bare
+            // D13: TryReadExistingFile (bounded retry, then throw) replaces a bare
             // File.Exists check — File.Exists answers an ACL-denied file the same false "absent"
             // as a genuinely missing one, which used to make this write a brand-new file holding
             // ONLY supervision.enabled over the owner's real one.

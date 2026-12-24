@@ -248,7 +248,7 @@ internal sealed class SupervisorApp : Application, ISupervisionClockHost
         _settingsService = new SettingsService(settingsPath, SettingsWriter.Supervisor);
         _settings = _settingsService.Load();
 
-        // D13 fixup #C: _settingsService has no ILogger<SettingsService> (constructed without
+        // D13: _settingsService has no ILogger<SettingsService> (constructed without
         // one, same as the App), so Load()'s own LogError call was a no-op whenever this actually
         // happened. Logging is up since SupervisorLoggingInitializer.Initialize above; do it here.
         if (SettingsService.WasUnreadableAtLoad(_settings))

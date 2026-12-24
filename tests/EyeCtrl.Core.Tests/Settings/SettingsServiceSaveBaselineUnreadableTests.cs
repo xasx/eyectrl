@@ -69,7 +69,7 @@ public class SettingsServiceSaveBaselineUnreadableTests
     [Fact]
     public void SupervisorWriter_Save_WhenBaselineReadIsAccessDenied_ThrowsAndWritesNothing()
     {
-        // M8 (review-01 H6): the sibling of the test above, with UnauthorizedAccessException
+        // The sibling of the test above, with UnauthorizedAccessException
         // (an ACL deny) specifically — TryReadExistingFile's catch handles it identically to
         // IOException, but the review found no test had exercised THIS exact exception type
         // against Save()'s own baseline read (only SaveSupervisionEnabled's, below, had one).
@@ -159,7 +159,7 @@ public class SettingsServiceSaveBaselineUnreadableTests
     [Fact]
     public void Save_WhenBaselineReadThrowsFileNotFound_StillSucceeds_TreatedAsAbsentNotFailure()
     {
-        // D13 fixup #F, the seam-based complement to the test above: even when something in the
+        // D13, the seam-based complement to the test above: even when something in the
         // read path (not necessarily File.ReadAllText itself) throws FileNotFoundException, that
         // specific exception type must still mean "absent", not "retry then throw" — proven with
         // the seam so the assertion is about the EXCEPTION TYPE's handling, not real filesystem
@@ -190,7 +190,7 @@ public class SettingsServiceSaveBaselineUnreadableTests
     [Fact]
     public void SaveSupervisionEnabled_WhenBaselineReadFails_ThrowsAndWritesNothing_AppSectionsSurvive()
     {
-        // D13 fixup #F: SaveSupervisionEnabled had the SAME File.Exists bug, with a worse outcome
+        // D13: SaveSupervisionEnabled had the SAME File.Exists bug, with a worse outcome
         // than Save()'s — an access-denied read used to read as "absent" and the method would
         // write a BRAND-NEW file holding only {"supervision":{"enabled":...}}, discarding every
         // App section outright (not merely defaulting them).

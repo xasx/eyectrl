@@ -371,17 +371,28 @@ public partial class SupervisorSetupWindow : Window
             // unreadable-at-startup model — this catch is what turns that into "save-failed"
             // instead of the window claiming success over a write that never happened.
             _settingsService.Save(_settings);
-            StatusLabel.Text = _strings.T("supervisor.setup.saved");
-
-            // Let the host refresh the running loop with the saved supervision policy — only on
-            // success: a failed save must not make the running loop act as though it had saved.
-            _saveChanges(_settings);
         }
         catch (Exception ex)
         {
             // The frame is keyed; the raw exception message stays as it is (English, or the
             // Windows language for OS errors).
             StatusLabel.Text = _strings.T("supervisor.setup.save-failed", ex.Message);
+            return;
+        }
+
+        StatusLabel.Text = _strings.T("supervisor.setup.saved");
+
+        // Let the host refresh the running loop with the saved supervision policy — only on
+        // success: a failed save must not make the running loop act as though it had saved.
+        // Its own try/catch: a refresh failure must not read back as "save failed" (the write
+        // already landed) — it is a best-effort follow-up, not part of the save's own outcome.
+        try
+        {
+            _saveChanges(_settings);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Refreshing the running Supervisor loop after a successful save failed.");
         }
     }
 }

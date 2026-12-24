@@ -135,47 +135,49 @@ public class SupervisionCompositionTests
         Check.That(registrar.Writes).ContainsExactly(false, true);
     }
 
-    // ── D13 fixup #G: a marked startup model must never reach the registrar ──────────────────
+    // ── D13 review-02 R1: a marked model must never reach the registrar from ANY caller ───────
+    // (not just the startup call site — SupervisorBringUp and SupervisionToggleService share the
+    // very same Action, so the guard lives inside CreateRunKeyReconciler itself.)
+
+    private static EyeCtrlSettings LoadMarkedSettings(string path, string mutexName)
+    {
+        var seed = new EyeCtrlSettings();
+        seed.General.StartOnBoot = true; // the owner's real on-disk value
+        new SettingsService(path, SettingsWriter.App, mutexName).Save(seed);
+
+        using var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        var settings = new SettingsService(path, SettingsWriter.App, mutexName).Load();
+        Check.That(SettingsService.WasUnreadableAtLoad(settings)).IsTrue();
+        Check.That(settings.General.StartOnBoot).IsFalse(); // the defaulted value, confirming the premise
+        return settings;
+    }
 
     [Fact]
-    public void ReconcileRunKeyAtStartupUnlessUnreadable_MarkedSettings_NeverTouchesTheRegistrar()
+    public void RunKeyReconciler_MarkedSettings_NeverTouchesTheRegistrar()
     {
         // A model marked unreadable-at-load must never reach the registrar: its StartOnBoot
         // defaults false, and reconciling against it would delete a real "true" Run key entry
-        // over a transient startup read failure — even though the file on disk still says true.
-        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_t_g_{Guid.NewGuid()}.json");
+        // over a transient read failure — even though the file on disk still says true.
+        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_t_r1_{Guid.NewGuid()}.json");
         try
         {
-            var mutexName = $"Local\\EyeCtrl.Settings.Writer.Test.{Guid.NewGuid():N}";
-            var seed = new EyeCtrlSettings();
-            seed.General.StartOnBoot = true; // the owner's real on-disk value
-            new SettingsService(path, SettingsWriter.App, mutexName).Save(seed);
-
-            EyeCtrlSettings settings;
-            using (var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
-            {
-                settings = new SettingsService(path, SettingsWriter.App, mutexName).Load();
-            }
-            Check.That(SettingsService.WasUnreadableAtLoad(settings)).IsTrue();
-            Check.That(settings.General.StartOnBoot).IsFalse(); // the defaulted value, confirming the premise
+            var settings = LoadMarkedSettings(path, $"Local\\EyeCtrl.Settings.Writer.Test.{Guid.NewGuid():N}");
 
             var registrar = new FakeStartupRegistrar();
             var reconcile = SupervisionComposition.CreateRunKeyReconciler(
                 settings, registrar, () => true, isDevBuild: () => false);
 
-            var logged = new List<string>();
-            SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable(settings, reconcile, logged.Add);
+            reconcile();
 
             Check.That(registrar.Writes).IsEmpty(); // SetStartOnBoot never called
-            Check.That(logged).HasSize(1);
         }
         finally { File.Delete(path); }
     }
 
     [Fact]
-    public void ReconcileRunKeyAtStartupUnlessUnreadable_HealthySettings_StillReconciles()
+    public void RunKeyReconciler_HealthySettings_StillReconciles()
     {
-        // Regression: a normal startup must still reconcile exactly as today.
+        // Regression: a normal reconcile must still work exactly as today.
         var settings = new EyeCtrlSettings();
         settings.General.StartOnBoot = true;
         settings.Supervision.Enabled = true;
@@ -183,11 +185,46 @@ public class SupervisionCompositionTests
         var reconcile = SupervisionComposition.CreateRunKeyReconciler(
             settings, registrar, () => true, isDevBuild: () => false);
 
-        var logged = new List<string>();
-        SupervisionComposition.ReconcileRunKeyAtStartupUnlessUnreadable(settings, reconcile, logged.Add);
+        reconcile();
 
         Check.That(registrar.Writes).ContainsExactly(false);
-        Check.That(logged).IsEmpty();
+    }
+
+    [Fact]
+    public void Toggle_RequestEnable_OnAMarkedSession_NeverTouchesTheRegistrar()
+    {
+        // Review-02 R1's exact probe: a marked session that turns supervision ON through the
+        // toggle (not the startup path) must not reconcile the Run key either — before this fix
+        // the registrar got a stray `False` even though the file on disk still said `true`.
+        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_t_r1b_{Guid.NewGuid()}.json");
+        try
+        {
+            var settings = LoadMarkedSettings(path, $"Local\\EyeCtrl.Settings.Writer.Test.{Guid.NewGuid():N}");
+            var registrar = new FakeStartupRegistrar();
+
+            var (_, toggle, _) = SupervisionComposition.Create(
+                settings,
+                path,
+                registrar,
+                enablePublishing: () => { },
+                launchSupervisor: () => true,
+                tryReachSupervisor: () => true,
+                isSupervisorInstalled: () => true,
+                isLaunchRegistered: () => true,
+                isSupervisorConnected: () => true,
+                runInBackground: work => work(),
+                postToUi: work => work(),
+                isDevBuild: () => false);
+
+            toggle.RequestEnable();
+
+            Check.That(registrar.Writes).IsEmpty();
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".tmp");
+        }
     }
 
     [Fact]

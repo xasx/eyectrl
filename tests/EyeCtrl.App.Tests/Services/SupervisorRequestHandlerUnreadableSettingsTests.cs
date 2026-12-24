@@ -7,7 +7,7 @@ using EyeCtrl.Core.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
 
 /// <summary>
-/// D13 fixup #A: before the fix, <c>SettingsService.Save</c>
+/// D13: before the fix, <c>SettingsService.Save</c>
 /// refused a marked model silently (log + return), so <see cref="SupervisorRequestHandler.Handle"/>'s
 /// own try/catch never saw anything to disagree with — it acked <c>Saved</c> for a write that
 /// never happened, and the Supervisor would drop its parked StartOnBoot choice believing the App

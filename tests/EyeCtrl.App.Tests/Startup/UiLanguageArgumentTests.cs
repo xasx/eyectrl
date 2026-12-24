@@ -123,7 +123,7 @@ public class UiLanguageArgumentTests
     [Fact]
     public void FailedSave_OnAMarkedModel_DoesNotThrow_AndSaysSo_AndWritesNothing()
     {
-        // D13 fixup #A: before the fix, Save() refused a marked model silently (log + return),
+        // D13: before the fix, Save() refused a marked model silently (log + return),
         // so this method's catch never saw anything — it reported
         // plain "applied de" as if the choice had been persisted. Save() now throws on a marked
         // model, which the existing try/catch above turns into "applied ... but not saved" —

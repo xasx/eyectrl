@@ -54,7 +54,7 @@ public class SettingsServiceLoadTransientTests
 
             // A real held lock means Load() never gets to read the real 500 at all — it must come
             // back as the untouched default, proving Load() fell back rather than reading through
-            // the lock — AND a later save must THROW rather than claim success (fixup #A).
+            // the lock — AND a later save must THROW rather than claim success.
             Check.That(loaded.Dwell.ActivationButtonDwellMs).IsNotEqualTo(500);
 
             Check.ThatCode(() => new SettingsService(path, SettingsWriter.App, mutexName).Save(loaded))
@@ -127,9 +127,9 @@ public class SettingsServiceLoadTransientTests
     [Fact]
     public void Load_AccessDeniedWhileFileExists_IsNotTreatedAsAbsent_TaintsInstead()
     {
-        // D13 fixup #F: File.Exists() swallows EVERY exception, including access-denied, and
+        // D13: File.Exists() swallows EVERY exception, including access-denied, and
         // reports false exactly as it would for a genuinely missing file. A bare File.Exists
-        // guard (the pre-fixup-#F code) would have answered this the same as case (i) —
+        // guard would have answered this the same as case (i) —
         // persistable, unmarked defaults, with the owner's real file sitting right there unread.
         var path = TempPath();
         try
@@ -213,6 +213,41 @@ public class SettingsServiceLoadTransientTests
     }
 
     [Fact]
+    public void Load_FileLockedFor300ms_StillRecovers_OnlyThe450msBackoffMakesThatPossible()
+    {
+        // Review-02 N4: a 300ms lock sits strictly BETWEEN the two backoff values — long enough
+        // that 50ms-spaced retries (the old value, and N4's mutant) exhaust all 3 attempts while
+        // the lock is still held and come back MARKED, but short enough that 450ms-spaced
+        // retries clear it and come back with the real value. Unlike the 20ms-lock test above,
+        // this one actually depends on the backoff being 450ms, not merely on there being a retry.
+        var path = TempPath();
+        try
+        {
+            var mutexName = TestMutexName();
+            var seed = new EyeCtrlSettings();
+            seed.Dwell.ActivationButtonDwellMs = 500;
+            new SettingsService(path, SettingsWriter.App, mutexName).Save(seed);
+
+            using var locked = new ManualResetEventSlim(false);
+            var lockThread = new Thread(() =>
+            {
+                using var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                locked.Set();
+                Thread.Sleep(300);
+            });
+            lockThread.Start();
+            locked.Wait(TestContext.Current.CancellationToken);
+
+            var loaded = new SettingsService(path, SettingsWriter.App, mutexName).Load();
+            lockThread.Join();
+
+            Check.That(SettingsService.WasUnreadableAtLoad(loaded)).IsFalse();
+            Check.That(loaded.Dwell.ActivationButtonDwellMs).IsEqualTo(500);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Load_UnlockedFileNeedingMigration_StillMigrates_NoDeadlockFromTheGuardedRead()
     {
         // Regression guard, post-fixup-#J: the migration write-back now runs INSIDE
@@ -246,7 +281,7 @@ public class SettingsServiceLoadTransientTests
     [Fact]
     public void Load_MigrationWriteBack_HoldsTheMutexThroughout_ConcurrentSaveNeverLosesItsChange()
     {
-        // D13 fixup #J (older-than-D13 follow-up, probed by the reviewer): before the fix, the
+        // D13 (an older-than-D13 follow-up, probed by the reviewer): before the fix, the
         // migration write-back ran AFTER ReadFileTextGuarded had already released the mutex. A
         // Supervisor Save() landing in that gap — turning supervision on — would then be
         // clobbered by Load()'s write-back, which was computed from the pre-Save() read and knew
@@ -258,7 +293,7 @@ public class SettingsServiceLoadTransientTests
         // pre-fix structure the unprotected gap is microseconds wide. The test-only
         // testBeforeMigrationWriteBack hook widens it deterministically: it is invoked from
         // INSIDE MigrateUnderMutex, still holding the mutex under the fix, but — if the mutex
-        // were released earlier, as it was before fixup #J — a concurrent Save() would already
+        // were released earlier, as it was before the fix — a concurrent Save() would already
         // be free to run during that pause.
         var path = TempPath();
         try
@@ -307,7 +342,7 @@ public class SettingsServiceLoadTransientTests
     [Fact]
     public void Load_FileLockedForReading_LogsAtErrorLevel_WithTheCause()
     {
-        // M4 (review-01 H6): the log line INSIDE Load()'s own catch (fires whenever this
+        // The log line INSIDE Load()'s own catch (fires whenever this
         // SettingsService instance actually has a logger — unlike the bootstrap call sites in
         // App.xaml.cs/Program.cs, which construct their SettingsService before one exists and are
         // pinned separately in SettingsUnreadableAtLoadLoggingWiringTests.cs) must be at Error,
@@ -336,7 +371,7 @@ public class SettingsServiceLoadTransientTests
     [Fact]
     public void Load_WhileACooperatingWriterHoldsTheMutex_WaitsForRelease_NeverReadsATornReplace()
     {
-        // M5 (review-01 H6): Load() must not read the file while a cooperating writer holds the
+        // Load() must not read the file while a cooperating writer holds the
         // settings writer mutex. This forces the race directly on the mutex itself (not a file
         // lock, which only proves the READ fails with IOException — a different failure mode):
         // hold the SAME named mutex, put the file into a torn state while holding it (what a
@@ -389,7 +424,7 @@ public class SettingsServiceLoadTransientTests
     [Fact]
     public void Load_WhileACooperatingWriterHoldsTheMutexForTheWholeBudget_NeverReadsAnyway_StaysMarked()
     {
-        // M5 (review-01 H6), the deterministic complement to the test above: that one depends on
+        // The deterministic complement to the test above: that one depends on
         // THIS thread winning a 150ms race against the Load() thread's very first read attempt —
         // fine for a realistic scenario, but not airtight as a mutant proof (a reader that ignored
         // mutex ownership could still, by scheduling luck, happen to run after the restore). Here
@@ -431,7 +466,7 @@ public class SettingsServiceLoadTransientTests
     [Fact]
     public void Load_CorruptUnparseableJson_ReturnsPersistableDefaults_NeverMarked()
     {
-        // M7 (review-01 H6): a corrupt/unparseable file must NOT be marked unreadable-at-load —
+        // A corrupt/unparseable file must NOT be marked unreadable-at-load —
         // D13 only marks a TRANSIENT read failure (the bytes were never even obtained). A corrupt
         // file WAS read successfully; its defaults are intentionally persistable so the file can
         // still heal on the next organic Save (the #153 contract, unchanged by D13). Marking it

@@ -121,9 +121,11 @@ public class SettingsServiceResourceLeakTests : IDisposable
 
     // Polls until the persisted FixationDetectionMs reaches the expected final value (up to ~5s).
     // Fails EXPLICITLY on timeout, naming whether the file was never written or exists with the
-    // wrong value, rather than falling back to a default-valued Load(): the old fallback could
-    // satisfy an expected value that coincides with a settings default even when the file was
-    // never written.
+    // wrong value, rather than falling through to the caller's own assert on a fresh Load(): a
+    // genuine regression and the CI flake's own "wrong number" signature must read differently.
+    // The File.Exists check must run first and on its own: a caller whose expected value happens
+    // to equal a settings default must not pass when the file was never written at all.
+    // Same shape as SettingsServiceDebounceTests.WaitForValueAsync.
     private async Task<EyeCtrlSettings> WaitForValueAsync(int expected, CancellationToken ct)
     {
         for (var i = 0; i < 100; i++)
@@ -136,13 +138,9 @@ public class SettingsServiceResourceLeakTests : IDisposable
             }
             await Task.Delay(50, ct);
         }
+        Check.WithCustomMessage($"The debounced save never settled: expected FixationDetectionMs {expected} within ~5s, " + "and the file was never written.").That(File.Exists(_tempFile)).IsTrue();
         var last = _service.Load();
-        Check.WithCustomMessage(
-                $"The debounced save never settled: expected FixationDetectionMs {expected} within ~5s, " +
-                (File.Exists(_tempFile)
-                    ? $"but the file exists and Load() still returns {last.Dwell.FixationDetectionMs}."
-                    : "and the file was never written."))
-            .That(last.Dwell.FixationDetectionMs).IsEqualTo(expected);
+        Check.WithCustomMessage($"The debounced save never settled: expected FixationDetectionMs {expected} within ~5s, " + $"but the file exists and Load() still returns {last.Dwell.FixationDetectionMs}.").That(last.Dwell.FixationDetectionMs).IsEqualTo(expected);
         return last;
     }
 

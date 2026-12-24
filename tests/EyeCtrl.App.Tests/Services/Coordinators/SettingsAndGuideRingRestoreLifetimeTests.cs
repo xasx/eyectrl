@@ -126,7 +126,7 @@ public class SettingsAndGuideRingRestoreLifetimeTests
     private static CursorCircleWindow NewRing()
     {
         WpfApplicationGate.EnsureApplicationWithTokens();
-        return InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        return InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
     }
 
     /// <summary>Runs the dispatcher queue at/above Background, the priority the lifetime paths post at.</summary>

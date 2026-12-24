@@ -18,7 +18,7 @@ using Xunit;
 /// <para>
 /// <b>Rule A, per CONSTRUCTION (the default).</b> Every real window a test constructs (<c>new XxxWindow(...)</c>, not a
 /// Fake/Recording/Stub double) must go through <c>InvisibleTestWindow.Prepare</c> / <c>PrepareCloaked</c> /
-/// <c>PrepareOffScreen</c> — wrapped around the construction, or applied to its name later in the member. It does not matter
+/// <c>PrepareOffScreen</c> / <c>PrepareRing</c> — wrapped around the construction, or applied to its name later in the member. It does not matter
 /// how the window is later shown, passed around, aliased, put in an array or tuple, cast, or reached through <c>?.</c> /
 /// <c>!.</c>: the construction itself is the unit. Exempt: a member behind an opt-in gate; an <see cref="AllowList"/> entry
 /// (a full exemption, with a reason); a file in <see cref="HeadlessConstruction"/> (a test that builds windows only to
@@ -34,7 +34,7 @@ using Xunit;
 /// <c>Visibility = Visible</c>, or the call inlined on the construction) or HANDED to an overlay container
 /// (<c>new ...Overlays(...)</c> / <c>new ...OverlayManager(...)</c> — the product code under test shows it)
 /// must itself be made invisible first: constructed inside, or later passed to,
-/// <c>InvisibleTestWindow.Prepare</c> / <c>PrepareCloaked</c> / <c>PrepareOffScreen</c>. One prepared window does NOT
+/// <c>InvisibleTestWindow.Prepare</c> / <c>PrepareCloaked</c> / <c>PrepareOffScreen</c> / <c>PrepareRing</c>. One prepared window does NOT
 /// excuse another in the same member. A window that <c>PrepareOffScreen</c> prepared (the non-layered glass
 /// backdrop) may only be shown through <c>ShowBackdrop</c>: its plain <c>Show()</c> bypasses the off-screen seam.
 /// A member behind an opt-in gate (<c>LiveCheck.Require()</c>, <c>BeginShowcaseCase()</c>,
@@ -218,7 +218,7 @@ public class NoVisibleTestWindowGuardTests
         Check.WithCustomMessage(
                 "A test shows (or hands to an overlay container) a real window on the owner's screen (they control " +
                 "the PC by eye-tracking). Pass THAT window to InvisibleTestWindow.Prepare(window) (PrepareCloaked when " +
-                "its own code fades it, PrepareOffScreen for the glass backdrop) BEFORE the first show, or gate the " +
+                "its own code fades it, PrepareRing for the cursor ring, PrepareOffScreen for the glass backdrop) BEFORE the first show, or gate the " +
                 "test behind LiveCheck.Require(), or add an AllowList entry with a reason:\n  " + string.Join("\n  ", violations))
             .That(violations).IsEmpty();
     }
@@ -1263,7 +1263,7 @@ public class NoVisibleTestWindowGuardTests
             if (use.Name is null)
             {
                 if (needsPreparation)
-                    yield return $"{use.Type} is constructed without InvisibleTestWindow.Prepare / PrepareCloaked / PrepareOffScreen " +
+                    yield return $"{use.Type} is constructed without InvisibleTestWindow.Prepare / PrepareCloaked / PrepareOffScreen / PrepareRing " +
                                  "(prepare it, or list the test file as headless-only with a reason)";
                 continue;
             }
@@ -1291,7 +1291,7 @@ public class NoVisibleTestWindowGuardTests
             else if (handed)
                 yield return $"{use.Type} '{use.Name}' is handed to an overlay container (production shows it) without InvisibleTestWindow.Prepare";
             else if (needsPreparation)
-                yield return $"{use.Type} '{use.Name}' is constructed without InvisibleTestWindow.Prepare / PrepareCloaked / PrepareOffScreen " +
+                yield return $"{use.Type} '{use.Name}' is constructed without InvisibleTestWindow.Prepare / PrepareCloaked / PrepareOffScreen / PrepareRing " +
                              "(prepare it, or list the test file as headless-only with a reason)";
         }
     }
@@ -1321,6 +1321,35 @@ public class NoVisibleTestWindowGuardTests
                     $@"^new\s+\w+\s*(?:\([^()]*\))?\s*(?:\{{[^{{}}]*\}})?\s*(?:\))?\s*\.\s*(?:{ApisFor(m.Groups["type"].Value, presentSeam)})\b");
                 yield return new WindowUse(m.Groups["type"].Value, name, prepared, preparedByOpacity, offScreen, inlineShown, presentSeam);
             }
+        }
+    }
+
+    /// <summary>
+    /// Every window TYPE a test source hands to the Opacity recipe (<see cref="InvisibleTestWindow.Prepare{T}"/>):
+    /// a construction wrapped in <c>Prepare</c>, or a window constructed in the same member and passed to
+    /// <c>Prepare(window)</c> by name. <c>InvisibleTestWindowTests</c>' completeness pin requires each of
+    /// these types to be in <c>OpacityPreparedWindows</c>. Known limits: a
+    /// type that reaches <c>Prepare</c> only through another file's helper (<c>BuildSettingsWindow()</c>,
+    /// <c>CreateCalibrationWindow()</c>) or through a cross-member field is not followed (the shipped helper
+    /// calls resolve to types the list already declares); nor is a target-typed <c>new()</c>, a
+    /// namespace-qualified type (<c>new Overlays.CursorCircleWindow()</c>), a <c>using</c> alias, a generic
+    /// helper (<c>New&lt;CursorCircleWindow&gt;()</c>), or a window obtained through DI — none of these source
+    /// shapes is matched by the regex this scan is built on. For <c>CursorCircleWindow</c> the runtime refusal
+    /// in <c>Prepare</c> still catches every one of those shapes (it is a type check, not a source match); a
+    /// different own-Opacity window with no such refusal (<c>ActivationButtonWindow</c>, say) has no backstop
+    /// if it reaches <c>Prepare</c> this way.
+    /// </summary>
+    internal static IEnumerable<(string Type, string Member, int Line)> OpacityPreparedWindowUses(string text)
+    {
+        var stripped = StripCommentsAndStrings(text);
+        foreach (var member in Members(stripped))
+        foreach (var use in WindowsConstructedIn(member.Body))
+        {
+            var preparedByOpacity = use.PreparedByOpacity
+                || (use.Name is not null && Regex.IsMatch(member.Body,
+                    @"InvisibleTestWindow\s*\.\s*Prepare\s*\(\s*" + Regex.Escape(use.Name) + @"\b"));
+            if (preparedByOpacity)
+                yield return (use.Type, member.Name, LineOf(stripped, member.Start));
         }
     }
 

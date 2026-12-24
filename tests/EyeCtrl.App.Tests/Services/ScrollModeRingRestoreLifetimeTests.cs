@@ -82,7 +82,7 @@ public class ScrollModeRingRestoreLifetimeTests
     private static CursorCircleWindow NewRing()
     {
         WpfApplicationGate.EnsureApplicationWithTokens();
-        return InvisibleTestWindow.Prepare(new CursorCircleWindow());
+        return InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
     }
 
     /// <summary>

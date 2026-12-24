@@ -17,7 +17,7 @@ using System.Text.RegularExpressions;
 /// starting from declarations and hoping every call site aliases one it already found.
 /// </para>
 /// <para>
-/// <b>What "resolving the receiver" actually guarantees (review-01, f6a421fa):</b> every call this
+/// <b>What "resolving the receiver" actually guarantees (review-01):</b> every call this
 /// scan finds is placed into exactly one of three buckets — a confirmed ring call (classified
 /// below), a confirmed non-ring call (<see cref="NonRingCalls"/>), or <c>unresolved</c>, which FAILS
 /// the test. There is no fourth, silent bucket. A receiver this scan cannot reduce to a simple
@@ -137,15 +137,6 @@ public class CursorRingRestoreSiteCensusTests
     [
         new("App.xaml.cs", "ShowOverlays",
             "startup-only: shows every overlay once, unconditionally, before any Closed/unwind path can run"),
-        new("Diagnostics/SubPixel/ProbeHost.cs", "ShowRingIfVisible",
-            "contained by RestoreStep: SubPixelProbeCoordinator.cs wraps every restore step, this one " +
-            "included, in a try/catch that logs and swallows (T09 scope, ring 38a61b5c). Found EXACTLY " +
-            "ONCE is the point: T09's agreed shape is to test IsClosed itself (for its own skip log) " +
-            "and then call CursorRingRestore.ShowIfOpen — once it does, this call site stops being a " +
-            "bare cursorCircle.Show() at all, this entry finds zero matches, and DELETE it then (review-02: " +
-            "an inline IsClosed guard WITHOUT routing through ShowIfOpen is still a bare Show() call " +
-            "this scan would find, so the entry must stay — with its reason rewritten — rather than " +
-            "being deleted in that case)."),
         new("Services/CursorRingRestore.cs", "ShowIfOpen",
             "review-01 finding 3: this IS the guard. Every other site in this file is reached by " +
             "routing through ShowIfOpen, so ShowIfOpen's OWN body is the one place a bare " +
@@ -395,8 +386,12 @@ public class CursorRingRestoreSiteCensusTests
         }
 
         // member == "Show". Review-01 finding 3: the old inline-guard heuristic is deleted — no
-        // production site uses one any more (all six route through ShowIfOpen, including ShowIfOpen's
-        // OWN body, which is why it is itself a named allow-list entry now). A Show() call on a
+        // production site uses one any more. All seven ring Show() call sites route through
+        // ShowIfOpen (ProbeHost.cs, BackstageUiCoordinator.cs, OverlayMessageCoordinator.cs x2,
+        // OverlayVmBindingCoordinator.cs, SettingsUiCoordinator.cs, ScrollModeController.cs).
+        // CursorRingRestore.cs's OWN body is NOT one of these seven — it does not route through
+        // itself; it is the guard, the one place a bare cursorCircle.Show() legitimately follows an
+        // IsClosed check, which is why it is a separate named allow-list entry. A Show() call on a
         // ring-typed receiver is therefore either an allow-listed exception or unguarded; there is no
         // third "but there's a guard nearby" path left to be fooled by wrong polarity or wrong scope.
         var enclosingMethod = NearestEnclosingMethodName(fileText, callIndex);
@@ -420,12 +415,14 @@ public class CursorRingRestoreSiteCensusTests
     // helper, never asserted unguarded) is built from its own pass so it can run independently of
     // the Show()/RaiseToTop() loop above.
     [Fact]
-    public void ShowIfOpenCensus_NamesExactlyTheSixKnownRoutedCallSites()
+    public void ShowIfOpenCensus_NamesExactlyTheSevenKnownRoutedCallSites()
     {
         // Review-01 nit (finding 7): a bare calls.Count > 0 named nothing. Pin the full expected set
         // instead — one entry per FILE or (file, method) is enough; OverlayMessageCoordinator.cs
         // legitimately carries two (the D7 review-02 alias-traced Active and Idle/Cancelled arms of
-        // the calibration switch, :322/:332).
+        // the calibration switch, :322/:332). T09 adds a seventh call site, ProbeHost.cs's
+        // ShowRingIfVisible, once it stops being a bare cursorCircle.Show() and starts routing
+        // through ShowIfOpen.
         var files = AppSourceFiles().ToList();
         var byFile = new Dictionary<string, int>();
         foreach (var file in files)
@@ -447,6 +444,7 @@ public class CursorRingRestoreSiteCensusTests
             ["Services/Coordinators/BackstageUiCoordinator.cs"] = 1,
             ["Services/ScrollModeController.cs"] = 1,
             ["Services/Coordinators/SettingsUiCoordinator.cs"] = 1,
+            ["Diagnostics/SubPixel/ProbeHost.cs"] = 1,
         };
 
         var actual = byFile.Select(kv => $"{kv.Key}={kv.Value}").OrderBy(s => s, StringComparer.Ordinal).ToList();
@@ -454,11 +452,11 @@ public class CursorRingRestoreSiteCensusTests
             .OrderBy(s => s, StringComparer.Ordinal).ToList();
 
         Check.WithCustomMessage(
-                "The ShowIfOpen-routed census no longer names exactly the six known call sites " +
+                "The ShowIfOpen-routed census no longer names exactly the seven known call sites " +
                 "(SettingsUiCoordinator, BackstageUiCoordinator, ScrollModeController, " +
-                "OverlayMessageCoordinator x2, OverlayVmBindingCoordinator). Either a site regressed " +
-                "back to a bare Show(), a new one was added, or CursorRingRestore.ShowIfOpen itself " +
-                "was renamed. Found: " + string.Join(", ", actual))
+                "OverlayMessageCoordinator x2, OverlayVmBindingCoordinator, ProbeHost). Either a site " +
+                "regressed back to a bare Show(), a new one was added, or CursorRingRestore.ShowIfOpen " +
+                "itself was renamed. Found: " + string.Join(", ", actual))
             .That(actual).ContainsExactly(expectedList);
     }
 

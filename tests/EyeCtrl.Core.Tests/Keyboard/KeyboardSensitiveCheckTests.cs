@@ -57,7 +57,11 @@ public class KeyboardSensitiveCheckTests
         }
     }
 
-    private static KeyboardSensitiveCheck New(Capture log, IFocusedPasswordPoll? poll, int timeBoxMs = 300) =>
+    // The read's pool start counts against the box, so a short box turns a loaded machine into a false
+    // timeout; this is longer than HangGuard, so a read that never answers fails as a TimeoutException.
+    private const int LongTimeBoxMs = 60_000;
+
+    private static KeyboardSensitiveCheck New(Capture log, IFocusedPasswordPoll? poll, int timeBoxMs = LongTimeBoxMs) =>
         new(log, poll, TimeSpan.FromMilliseconds(timeBoxMs));
 
     // Hang guard only, never a timing assertion: the poll runs on the thread pool, and a loaded suite can

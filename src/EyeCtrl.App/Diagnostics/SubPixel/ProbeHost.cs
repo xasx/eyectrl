@@ -83,7 +83,7 @@ internal sealed class ProbeHost : IProbeHost
         // T09: an exit teardown can close the ring window before this restore step runs, while
         // _cursorVm.IsVisible (view-model state) is still true. ShowIfOpen already skips that case
         // silently; IsClosed is tested again here only so the skip gets a Debug line instead of
-        // surfacing as RestoreStep's Error catch (ring 38a61b5c).
+        // surfacing as RestoreStep's Error catch.
         if (_cursorCircle is IOverlayWindowLifetime { IsClosed: true })
             Log.Debug("Sub-pixel probe restore: the ring window was already closed, skipped the show");
 

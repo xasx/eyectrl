@@ -386,7 +386,7 @@ public class CursorRingRestoreSiteCensusTests
         }
 
         // member == "Show". Review-01 finding 3: the old inline-guard heuristic is deleted — no
-        // production site uses one any more (all six route through ShowIfOpen, including ShowIfOpen's
+        // production site uses one any more (all seven route through ShowIfOpen, including ShowIfOpen's
         // OWN body, which is why it is itself a named allow-list entry now). A Show() call on a
         // ring-typed receiver is therefore either an allow-listed exception or unguarded; there is no
         // third "but there's a guard nearby" path left to be fooled by wrong polarity or wrong scope.
@@ -411,12 +411,14 @@ public class CursorRingRestoreSiteCensusTests
     // helper, never asserted unguarded) is built from its own pass so it can run independently of
     // the Show()/RaiseToTop() loop above.
     [Fact]
-    public void ShowIfOpenCensus_NamesExactlyTheSixKnownRoutedCallSites()
+    public void ShowIfOpenCensus_NamesExactlyTheSevenKnownRoutedCallSites()
     {
         // Review-01 nit (finding 7): a bare calls.Count > 0 named nothing. Pin the full expected set
         // instead — one entry per FILE or (file, method) is enough; OverlayMessageCoordinator.cs
         // legitimately carries two (the D7 review-02 alias-traced Active and Idle/Cancelled arms of
-        // the calibration switch, :322/:332).
+        // the calibration switch, :322/:332). T09 adds a seventh call site, ProbeHost.cs's
+        // ShowRingIfVisible, once it stops being a bare cursorCircle.Show() and starts routing
+        // through ShowIfOpen.
         var files = AppSourceFiles().ToList();
         var byFile = new Dictionary<string, int>();
         foreach (var file in files)
@@ -438,6 +440,7 @@ public class CursorRingRestoreSiteCensusTests
             ["Services/Coordinators/BackstageUiCoordinator.cs"] = 1,
             ["Services/ScrollModeController.cs"] = 1,
             ["Services/Coordinators/SettingsUiCoordinator.cs"] = 1,
+            ["Diagnostics/SubPixel/ProbeHost.cs"] = 1,
         };
 
         var actual = byFile.Select(kv => $"{kv.Key}={kv.Value}").OrderBy(s => s, StringComparer.Ordinal).ToList();
@@ -445,11 +448,11 @@ public class CursorRingRestoreSiteCensusTests
             .OrderBy(s => s, StringComparer.Ordinal).ToList();
 
         Check.WithCustomMessage(
-                "The ShowIfOpen-routed census no longer names exactly the six known call sites " +
+                "The ShowIfOpen-routed census no longer names exactly the seven known call sites " +
                 "(SettingsUiCoordinator, BackstageUiCoordinator, ScrollModeController, " +
-                "OverlayMessageCoordinator x2, OverlayVmBindingCoordinator). Either a site regressed " +
-                "back to a bare Show(), a new one was added, or CursorRingRestore.ShowIfOpen itself " +
-                "was renamed. Found: " + string.Join(", ", actual))
+                "OverlayMessageCoordinator x2, OverlayVmBindingCoordinator, ProbeHost). Either a site " +
+                "regressed back to a bare Show(), a new one was added, or CursorRingRestore.ShowIfOpen " +
+                "itself was renamed. Found: " + string.Join(", ", actual))
             .That(actual).ContainsExactly(expectedList);
     }
 

@@ -24,7 +24,7 @@ using Xunit;
 /// model, not the window, so an exit teardown can close the real ring window while that flag is
 /// still true; unfixed, the delegated <c>Show()</c> throws WPF's "after a Window has been closed"
 /// <see cref="InvalidOperationException"/>, which <c>RestoreStep</c> catches and logs at Error —
-/// a false fault line for an expected, harmless skip (ring 38a61b5c). The fix tests
+/// a false fault line for an expected, harmless skip. The fix tests
 /// <see cref="IOverlayWindowLifetime.IsClosed"/> itself (for this Debug line) and then routes the
 /// actual show through <see cref="CursorRingRestore.ShowIfOpen"/>, the one guard every other ring
 /// re-show already uses.

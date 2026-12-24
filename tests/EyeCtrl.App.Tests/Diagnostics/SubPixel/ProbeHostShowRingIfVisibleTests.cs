@@ -64,7 +64,7 @@ public class ProbeHostShowRingIfVisibleTests
         public Harness(bool cursorVisible)
         {
             WpfApplicationGate.EnsureApplicationWithTokens();
-            Ring = InvisibleTestWindow.Prepare(new CursorCircleWindow());
+            Ring = InvisibleTestWindow.PrepareRing(new CursorCircleWindow());
             Ring.Show();                      // the app-lifetime ring exists
             RingProbe = new RingWindowProbe(Ring);
 

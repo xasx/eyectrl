@@ -81,11 +81,13 @@ internal sealed class ProbeHost : IProbeHost
         if (!_cursorVm.IsVisible) return;
 
         // T09: an exit teardown can close the ring window before this restore step runs, while
-        // _cursorVm.IsVisible (view-model state) is still true. ShowIfOpen already skips that case
-        // silently; IsClosed is tested again here only so the skip gets a Debug line instead of
-        // surfacing as RestoreStep's Error catch.
+        // _cursorVm.IsVisible (view-model state) is still true. ShowIfOpen already no-ops safely on
+        // a closed window, but SILENTLY — without this check, a legitimate skip would leave no
+        // trace at all. Testing IsClosed here only to log it makes that skip visible as an
+        // Information line instead of nothing. (The old Error line this ticket removes only ever
+        // came from a bare Show() call, which is the pre-T09 shape, not from ShowIfOpen.)
         if (_cursorCircle is IOverlayWindowLifetime { IsClosed: true })
-            Log.Debug("Sub-pixel probe restore: the ring window was already closed, skipped the show");
+            Log.Information("Sub-pixel probe restore: the ring window was already closed, skipped the show");
 
         _cursorCircle.ShowIfOpen();
     }

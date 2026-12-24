@@ -17,7 +17,7 @@ using System.Text.RegularExpressions;
 /// starting from declarations and hoping every call site aliases one it already found.
 /// </para>
 /// <para>
-/// <b>What "resolving the receiver" actually guarantees (review-01, f6a421fa):</b> every call this
+/// <b>What "resolving the receiver" actually guarantees (review-01):</b> every call this
 /// scan finds is placed into exactly one of three buckets — a confirmed ring call (classified
 /// below), a confirmed non-ring call (<see cref="NonRingCalls"/>), or <c>unresolved</c>, which FAILS
 /// the test. There is no fourth, silent bucket. A receiver this scan cannot reduce to a simple
@@ -386,8 +386,12 @@ public class CursorRingRestoreSiteCensusTests
         }
 
         // member == "Show". Review-01 finding 3: the old inline-guard heuristic is deleted — no
-        // production site uses one any more (all seven route through ShowIfOpen, including ShowIfOpen's
-        // OWN body, which is why it is itself a named allow-list entry now). A Show() call on a
+        // production site uses one any more. All seven ring Show() call sites route through
+        // ShowIfOpen (ProbeHost.cs, BackstageUiCoordinator.cs, OverlayMessageCoordinator.cs x2,
+        // OverlayVmBindingCoordinator.cs, SettingsUiCoordinator.cs, ScrollModeController.cs).
+        // CursorRingRestore.cs's OWN body is NOT one of these seven — it does not route through
+        // itself; it is the guard, the one place a bare cursorCircle.Show() legitimately follows an
+        // IsClosed check, which is why it is a separate named allow-list entry. A Show() call on a
         // ring-typed receiver is therefore either an allow-listed exception or unguarded; there is no
         // third "but there's a guard nearby" path left to be fooled by wrong polarity or wrong scope.
         var enclosingMethod = NearestEnclosingMethodName(fileText, callIndex);

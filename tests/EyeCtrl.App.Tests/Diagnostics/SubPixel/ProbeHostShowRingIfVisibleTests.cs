@@ -25,7 +25,7 @@ using Xunit;
 /// still true; unfixed, the delegated <c>Show()</c> throws WPF's "after a Window has been closed"
 /// <see cref="InvalidOperationException"/>, which <c>RestoreStep</c> catches and logs at Error —
 /// a false fault line for an expected, harmless skip. The fix tests
-/// <see cref="IOverlayWindowLifetime.IsClosed"/> itself (for this Debug line) and then routes the
+/// <see cref="IOverlayWindowLifetime.IsClosed"/> itself (for this Information line) and then routes the
 /// actual show through <see cref="CursorRingRestore.ShowIfOpen"/>, the one guard every other ring
 /// re-show already uses.
 /// <para>
@@ -43,8 +43,9 @@ public class ProbeHostShowRingIfVisibleTests
 {
     /// <summary>A minimal, real <see cref="ProbeHost"/>: every dependency beyond the ring and the
     /// cursor view model is a cheap real object <see cref="ProbeHost.ShowRingIfVisible"/> never
-    /// touches, built the same way <c>EventCoordinator.LoadDiagnostics</c> builds the production
-    /// one.</summary>
+    /// touches, built the same way <c>EventCoordinator.Initialize</c> (<c>EventCoordinator.cs:253</c>)
+    /// builds the production one at its <c>new ProbeHost(</c> call (<c>EventCoordinator.cs:371</c>).
+    /// </summary>
     private sealed class Harness : IDisposable
     {
         public EyeCtrlSettings Settings { get; } = new();
@@ -101,8 +102,14 @@ public class ProbeHostShowRingIfVisibleTests
     private sealed class CapturingSink : ILogEventSink
     {
         public List<string> Messages { get; } = new();
-        public void Emit(LogEvent logEvent) => Messages.Add(logEvent.RenderMessage());
         public List<(LogEventLevel Level, string Message)> LevelledMessages { get; } = new();
+
+        public void Emit(LogEvent logEvent)
+        {
+            var message = logEvent.RenderMessage();
+            Messages.Add(message);
+            LevelledMessages.Add((logEvent.Level, message));
+        }
     }
 
     private static (CapturingSink Sink, ILogger Previous) SwapLogger()
@@ -117,10 +124,19 @@ public class ProbeHostShowRingIfVisibleTests
 
     /// <summary>
     /// The defect this ticket exists for: a closed ring window plus a view model that still says
-    /// visible must not throw, must not produce RestoreStep's Error line, and must instead log the
-    /// skip quietly. Mutation pair (see the production diff): reverting the <c>IsClosed</c> guard
-    /// and going back to a bare <c>_cursorCircle.Show()</c> makes WPF throw
-    /// <see cref="InvalidOperationException"/> out of this call — RED. The report records that run.
+    /// visible must not throw and must log the skip at Information, rather than the pre-T09 bare
+    /// <c>Show()</c> throwing <see cref="InvalidOperationException"/> out through RestoreStep's
+    /// catch (the old Error line, now removed). This test calls <c>ShowRingIfVisible()</c>
+    /// directly, not through <c>RestoreStep</c> — the Error-line-absent assertion below holds
+    /// because nothing in THIS call path ever reaches RestoreStep's catch to log it, not because
+    /// this test re-proves RestoreStep's own pre-existing catch-and-log behaviour.
+    /// <para>
+    /// Mutation pair: reverting the production <c>IsClosed</c> guard back to a bare
+    /// <c>_cursorCircle.Show()</c> makes WPF throw <see cref="InvalidOperationException"/>
+    /// ("...Show...after a Window has been closed") directly out of this call — confirmed RED by
+    /// running this exact test against the reverted production code, then restoring the fix and
+    /// confirming GREEN again.
+    /// </para>
     /// </summary>
     [StaFact(Timeout = 30000)]
     public void ClosedWindowAndVisibleVm_DoesNotThrow_LogsTheSkipNotTheRestoreStepError()
@@ -142,10 +158,11 @@ public class ProbeHostShowRingIfVisibleTests
                 .That(sink.Messages.Any(m => m.Contains(RestoreStepErrorMessage, StringComparison.Ordinal)))
                 .IsFalse();
 
-            Check.WithCustomMessage($"saw: {string.Join(" | ", sink.Messages)}")
-                .That(sink.Messages.Any(m =>
-                    m.Contains("ring", StringComparison.OrdinalIgnoreCase)
-                    && m.Contains("closed", StringComparison.OrdinalIgnoreCase)))
+            Check.WithCustomMessage($"saw: {string.Join(" | ", sink.LevelledMessages.Select(m => $"[{m.Level}] {m.Message}"))}")
+                .That(sink.LevelledMessages.Any(m =>
+                    m.Level == LogEventLevel.Information
+                    && m.Message.Contains("ring", StringComparison.OrdinalIgnoreCase)
+                    && m.Message.Contains("closed", StringComparison.OrdinalIgnoreCase)))
                 .IsTrue();
         }
         finally

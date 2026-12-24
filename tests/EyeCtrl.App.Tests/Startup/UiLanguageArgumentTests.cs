@@ -121,6 +121,39 @@ public class UiLanguageArgumentTests
     }
 
     [Fact]
+    public void FailedSave_OnAMarkedModel_DoesNotThrow_AndSaysSo_AndWritesNothing()
+    {
+        // D13: before the fix, Save() refused a marked model silently (log + return),
+        // so this method's catch never saw anything — it reported
+        // plain "applied de" as if the choice had been persisted. Save() now throws on a marked
+        // model, which the existing try/catch above turns into "applied ... but not saved" —
+        // exercised here against the REAL SettingsService, not a fake lambda.
+        var path = Path.Combine(Path.GetTempPath(), $"eyectrl_test_{Guid.NewGuid()}.json");
+        try
+        {
+            var mutexName = @"Local\EyeCtrl.Settings.Writer.Test." + Guid.NewGuid().ToString("N");
+            var seed = new EyeCtrlSettings();
+            new SettingsService(path, SettingsWriter.App, mutexName).Save(seed);
+            var originalBytes = File.ReadAllBytes(path);
+
+            EyeCtrlSettings settings;
+            using (var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                settings = new SettingsService(path, SettingsWriter.App, mutexName).Load();
+            }
+            Check.That(SettingsService.WasUnreadableAtLoad(settings)).IsTrue();
+
+            var settingsService = new SettingsService(path, SettingsWriter.App, mutexName);
+            var outcome = UiLanguageArgument.Apply(
+                ["--ui-language", "de"], settings, () => settingsService.Save(settings));
+
+            Check.That(outcome).Contains("but not saved");
+            Check.That(File.ReadAllBytes(path)).IsEqualTo(originalBytes);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void TryGetValue_ReturnsTheTokenAfterTheFlag_AndNullWhenLast()
     {
         Check.That(UiLanguageArgument.TryGetValue(["--ui-language", "de"], out var value)).IsTrue();

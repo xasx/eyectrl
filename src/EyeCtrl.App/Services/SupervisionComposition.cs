@@ -47,6 +47,21 @@ public static class SupervisionComposition
                 return;
             }
 
+            // D13: a settings model marked unreadable-at-load defaults General.StartOnBoot to
+            // false. Reconciling against it would delete the owner's real HKCU\…\Run\EyeCtrl
+            // entry over a transient read failure — even though the file on disk still says
+            // true. This guard sits HERE, inside the shared reconciler itself, not just at the
+            // one startup call site: SupervisorBringUp and SupervisionToggleService both call
+            // this same Action on the toggle on/off and rollback paths, and every one of them
+            // needs the same protection (review-02 R1 — a per-call-site guard missed them).
+            if (SettingsService.WasUnreadableAtLoad(settings))
+            {
+                Serilog.Log.Error(
+                    "Settings unreadable at start; skipping the StartOnBoot run-key reconcile to "
+                    + "avoid deleting the owner's real autostart entry over a defaulted snapshot.");
+                return;
+            }
+
             startupRegistrar.SetStartOnBoot(StartOnBootPolicy.ShouldSelfRegister(
                 supervised: settings.Supervision.Enabled,
                 settings.General.StartOnBoot,

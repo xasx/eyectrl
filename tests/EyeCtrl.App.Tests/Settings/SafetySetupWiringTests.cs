@@ -29,10 +29,11 @@ public class SafetySetupWiringTests
         var source = Read("src", "EyeCtrl.App", "App.xaml.cs");
         var flat = Squash(source);
         const string call =
-            "SafetySetupStartup.MaybeRequest( settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, messenger);";
+            "SafetySetupStartup.MaybeRequest( settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, messenger, SettingsService.WasUnreadableAtLoad(settings));";
 
         Check.WithCustomMessage("The startup hook must be exactly one MaybeRequest call with the flag, "
-                                + "IsPausedLaunch, IsTestMode and the app messenger, in that order.")
+                                + "IsPausedLaunch, IsTestMode, the app messenger and the D13 unreadable-at-load "
+                                + "flag, in that order.")
             .That(Regex.Matches(flat, Regex.Escape(call)).Count).IsEqualTo(1);
         Check.WithCustomMessage("The hook must run after the supervision toggle is handed over and the "
                                 + "startup ensure is queued (A2 review L2), not on BeginInvoke ordering.")
@@ -113,7 +114,7 @@ public class SafetySetupWiringTests
         Check.WithCustomMessage("The construction-time Start must be gated on !ShouldPrompt — a "
                                 + "pending guide defers the watch into the guide-closed path.")
             .That(app).Contains(
-                "if (!SafetySetupStartup.ShouldPrompt( settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode)) _setupNoticeWatch.Start();");
+                "if (!SafetySetupStartup.ShouldPrompt( settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, SettingsService.WasUnreadableAtLoad(settings))) _setupNoticeWatch.Start();");
 
         Check.WithCustomMessage("The guide-closed handler must start the deferred watch (it also "
                                 + "runs via the raise-failure fallback).")
@@ -124,6 +125,21 @@ public class SafetySetupWiringTests
                                 + "and deferred in the guide-closed handler — a third site would "
                                 + "re-burn the marker behind the guide.")
             .That(Regex.Matches(app, @"_setupNoticeWatch\s*\??\.Start\s*\(\s*\)")).HasSize(2);
+    }
+
+    [Fact]
+    public void TheStatusCardGate_AlsoChecksTheUnreadableAtLoadFlag()
+    {
+        // MaybeRequest (pinned above) never actually sends the guide request
+        // for a marked session, so without this same 4th argument on the status-card gate, a
+        // marked session's status cards — which start only on the guide's eventual close — would
+        // wait forever for a guide that never opens.
+        var app = Squash(SourceScanner.StripComments(Read("src", "EyeCtrl.App", "App.xaml.cs")));
+
+        Check.WithCustomMessage("The status-card gate's ShouldPrompt call must also pass the D13 "
+                                + "unreadable-at-load flag.")
+            .That(app).Contains(
+                "if (SafetySetupStartup.ShouldPrompt( settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, SettingsService.WasUnreadableAtLoad(settings)))");
     }
 
     [Fact]

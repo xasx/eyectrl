@@ -266,6 +266,10 @@ public partial class App : Application
             var startupRegistrar = _serviceProvider.GetRequiredService<IStartupRegistrar>();
             var reconcileRunKey = SupervisionComposition.CreateProductionRunKeyReconciler(
                 settings, startupRegistrar);
+
+            // D13: a marked (unreadable-at-load) session is guarded INSIDE CreateRunKeyReconciler
+            // itself, so this call and every other caller that shares the same Action
+            // (SupervisorBringUp, SupervisionToggleService) get the same protection.
             reconcileRunKey();
 
             // Live-toggle: if StartOnBoot changes (Settings row or Supervisor request), apply immediately.
@@ -663,7 +667,8 @@ public partial class App : Application
             // then shows the notice. ShouldPrompt embeds the IsTestMode/paused checks, so test-mode
             // and no-guide sessions start here exactly as before.
             if (!SafetySetupStartup.ShouldPrompt(
-                    settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode))
+                    settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode,
+                    SettingsService.WasUnreadableAtLoad(settings)))
                 _setupNoticeWatch.Start();
             // While the guide or the fullscreen Backstage menu holds the screen the watch neither
             // checks nor expires; its close pokes once (Task 11 / Ticket 03).
@@ -736,7 +741,8 @@ public partial class App : Application
             if (!IsTestMode)
             {
                 if (SafetySetupStartup.ShouldPrompt(
-                        settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode))
+                        settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode,
+                        SettingsService.WasUnreadableAtLoad(settings)))
                 {
                     // The status cards start on guide close; the coordinator's raise-failure
                     // unwind invokes the fallback (r3 F6 / r2 F14).
@@ -791,7 +797,8 @@ public partial class App : Application
             // owner and the startup ensure is queued, so opening the window cannot depend on the
             // dispatcher's BeginInvoke ordering (A2 review L2).
             SafetySetupStartup.MaybeRequest(
-                settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, messenger);
+                settings.General.SafetySetupDone, IsPausedLaunch, IsTestMode, messenger,
+                SettingsService.WasUnreadableAtLoad(settings));
 
             // External dwell pipe server (cooperating-app control activation).
             _serviceProvider.GetRequiredService<ExternalDwellService>().Start();
@@ -1175,6 +1182,17 @@ public partial class App : Application
             profile.ModeToken, _appDataDir, profile.Reason);
 
         var settings = tempSettingsService.Load();
+
+        // D13: tempSettingsService has no ILogger<SettingsService> (it is constructed
+        // above, before LoggingInitializer.Initialize runs), so Load()'s own LogError call was a
+        // no-op whenever this actually happened — the one line install support greps for after
+        // the first start of the next install. Logging is up by now; do it here instead.
+        if (SettingsService.WasUnreadableAtLoad(settings))
+        {
+            Log.Error(SettingsService.UnreadableAtLoadCause(settings),
+                "Settings unreadable at start ({FilePath}); loading defaults that will NOT be persisted.",
+                settingsFilePath);
+        }
 
         // Migrate settings for newly-introduced features. Once-only: the action list is
         // user-editable in Settings since 2026-08-17, so re-adding defaults every startup

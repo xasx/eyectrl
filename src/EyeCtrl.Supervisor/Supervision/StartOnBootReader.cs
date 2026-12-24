@@ -4,7 +4,10 @@ namespace EyeCtrl.Supervisor.Supervision;
 /// Reads <c>general.startOnBoot</c> from the raw settings file under the writer mutex
 /// (<see cref="GuardedSettingsReader"/>). The setup window shows what is on disk, and the App
 /// owns that key, so the Supervisor must neither trust its startup snapshot nor call
-/// <c>SettingsService.Load()</c>, which takes no mutex and would fail the App's atomic save.
+/// <c>SettingsService.Load()</c> — Load() (D13) now also takes the mutex, but it parses and
+/// validates the WHOLE file, bounded-retries a transient failure, and on exhaustion marks a
+/// default rather than just answering "can't tell" — the wrong shape for a cheap, opportunistic
+/// single-key read that must return quickly rather than retry or mark anything.
 /// </summary>
 internal static class StartOnBootReader
 {

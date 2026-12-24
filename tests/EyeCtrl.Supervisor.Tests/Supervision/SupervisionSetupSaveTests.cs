@@ -143,4 +143,63 @@ public class SupervisionSetupSaveTests
         }
         finally { File.Delete(path); }
     }
+
+    // ── D13: a marked (transiently-failed) probe must never defeat a healthy value ──────────
+
+    [Fact]
+    public void Constructor_IgnoresAMarkedProbe_FallsBackToTheKnownSnapshotValue()
+    {
+        // The constructor's own probe Load() can hit a transient failure independent of whatever
+        // loaded `snapshot` healthily at startup. A marked (defaulted-to-false) probe must never
+        // overwrite a perfectly healthy snapshot's Enabled=true.
+        var path = TempPath();
+        try
+        {
+            var mutexName = TestMutexName();
+            var seed = new EyeCtrlSettings();
+            seed.Supervision.Enabled = true;
+            new SettingsService(path, SettingsWriter.Supervisor, mutexName).Save(seed);
+
+            var snapshot = new EyeCtrlSettings();
+            snapshot.Supervision.Enabled = true; // the known-good value, as if loaded healthily
+
+            var service = new SettingsService(path, SettingsWriter.Supervisor, mutexName);
+            SupervisionSetupEnabledState state;
+            using (var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                state = new SupervisionSetupEnabledState(service, snapshot);
+            }
+
+            Check.That(state.EnabledAtOpen).IsTrue();
+            Check.That(snapshot.Supervision.Enabled).IsTrue();
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ResolveForSave_IgnoresAMarkedProbe_FallsBackToEnabledAtOpen()
+    {
+        var path = TempPath();
+        try
+        {
+            var mutexName = TestMutexName();
+            var seed = new EyeCtrlSettings();
+            seed.Supervision.Enabled = true;
+            new SettingsService(path, SettingsWriter.Supervisor, mutexName).Save(seed);
+
+            var service = new SettingsService(path, SettingsWriter.Supervisor, mutexName);
+            var state = new SupervisionSetupEnabledState(service, new EyeCtrlSettings()); // opens on true
+
+            bool resolved;
+            using (var lockHandle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                // The save-time probe hits a transient failure; an untouched toggle must NOT adopt
+                // the probe's defaulted false — it must keep EnabledAtOpen (true).
+                resolved = state.ResolveForSave(current: state.EnabledAtOpen);
+            }
+
+            Check.That(resolved).IsTrue();
+        }
+        finally { File.Delete(path); }
+    }
 }

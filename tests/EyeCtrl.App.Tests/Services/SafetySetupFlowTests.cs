@@ -50,6 +50,19 @@ public class SafetySetupFlowTests : IDisposable
         bool done, bool paused, bool testMode, bool expected) =>
         Check.That(SafetySetupStartup.ShouldPrompt(done, paused, testMode)).IsEqualTo(expected);
 
+    // D13 follow-up (#3): a session whose settings were unreadable at startup must never be
+    // prompted — the answers would be applied onto defaults that will not be saved. The default
+    // `false` on every call above exercises exactly today's unchanged three-condition decision;
+    // this isolates the fourth.
+    [Theory]
+    [InlineData(false, false, false, false, true)]   // otherwise-eligible, settings fine: ask
+    [InlineData(false, false, false, true, false)]    // otherwise-eligible, settings unreadable: don't
+    [InlineData(true, false, false, true, false)]
+    [InlineData(false, true, false, true, false)]
+    public void ShouldPrompt_NeverWhenSettingsWereUnreadableAtLoad(
+        bool done, bool paused, bool testMode, bool settingsUnreadable, bool expected) =>
+        Check.That(SafetySetupStartup.ShouldPrompt(done, paused, testMode, settingsUnreadable)).IsEqualTo(expected);
+
     [Theory]
     [InlineData(false, false, false, 1)]
     [InlineData(true, false, false, 0)]
@@ -66,6 +79,21 @@ public class SafetySetupFlowTests : IDisposable
 
         Check.That(received.Count).IsEqualTo(expectedSends);
         Check.That(sent).IsEqualTo(expectedSends == 1);
+    }
+
+    [Fact]
+    public void MaybeRequest_DoesNotSend_WhenSettingsWereUnreadableAtLoad()
+    {
+        var messenger = new WeakReferenceMessenger();
+        var received = new RequestProbe();
+        messenger.Register(received);
+
+        var sent = SafetySetupStartup.MaybeRequest(
+            safetySetupDone: false, isPausedLaunch: false, isTestMode: false, messenger,
+            isSettingsUnreadable: true);
+
+        Check.That(received.Count).IsEqualTo(0);
+        Check.That(sent).IsFalse();
     }
 
     // ── the chain ────────────────────────────────────────────────────────────

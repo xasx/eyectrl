@@ -25,17 +25,25 @@ internal static class SafetySetupStartup
     /// <param name="safetySetupDone"><see cref="GeneralSettings.SafetySetupDone"/>.</param>
     /// <param name="isPausedLaunch"><c>App.IsPausedLaunch</c>.</param>
     /// <param name="isTestMode"><c>App.IsTestMode</c>.</param>
-    internal static bool ShouldPrompt(bool safetySetupDone, bool isPausedLaunch, bool isTestMode) =>
-        !safetySetupDone && !isPausedLaunch && !isTestMode;
+    /// <param name="isSettingsUnreadable">D13: <see cref="SettingsService.WasUnreadableAtLoad"/> on
+    /// the loaded <c>EyeCtrlSettings</c> — the real file could not be read at startup, so this
+    /// session is running on defaults that will not be saved. <c>safetySetupDone</c> defaults
+    /// false, and every answer the guide collects is applied straight onto this same tainted model
+    /// and then saved — exactly the write D13 refuses. Suppress the prompt rather than let the
+    /// owner answer five questions whose answers vanish on exit.</param>
+    internal static bool ShouldPrompt(
+        bool safetySetupDone, bool isPausedLaunch, bool isTestMode, bool isSettingsUnreadable = false) =>
+        !safetySetupDone && !isPausedLaunch && !isTestMode && !isSettingsUnreadable;
 
     /// <summary>The startup hook: sends <see cref="FirstRunGuideRequestedMessage"/> exactly when
     /// <see cref="ShouldPrompt"/> says so. One call at the App's call site, so the decision cannot
     /// be inverted there without a test seeing it.</summary>
     /// <returns>Whether the request was sent.</returns>
     internal static bool MaybeRequest(
-        bool safetySetupDone, bool isPausedLaunch, bool isTestMode, IMessenger messenger)
+        bool safetySetupDone, bool isPausedLaunch, bool isTestMode, IMessenger messenger,
+        bool isSettingsUnreadable = false)
     {
-        if (!ShouldPrompt(safetySetupDone, isPausedLaunch, isTestMode)) return false;
+        if (!ShouldPrompt(safetySetupDone, isPausedLaunch, isTestMode, isSettingsUnreadable)) return false;
         messenger.Send(new FirstRunGuideRequestedMessage());
         return true;
     }

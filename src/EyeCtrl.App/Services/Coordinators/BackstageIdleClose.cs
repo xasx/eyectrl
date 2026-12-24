@@ -40,7 +40,13 @@ internal sealed class BackstageIdleClose
     internal BackstageIdleClose(Func<DateTime> now) =>
         _now = now ?? throw new ArgumentNullException(nameof(now));
 
-    /// <summary>Starts a fresh 60 s deadline and clears any suppression.</summary>
+    /// <summary>
+    /// Starts a fresh 60 s deadline and clears any suppression. The clear is unconditional:
+    /// suspension is otherwise written only on the coordinator's PropertyChanged edge, so a
+    /// caller that restarts the policy while a confirmation is open must re-apply
+    /// <see cref="Suspend"/> itself. <c>BackstageUiCoordinator.StartIdleClose</c> does exactly
+    /// that, re-reading the live confirmation state right after this call returns.
+    /// </summary>
     internal void Restart()
     {
         _suspended = false;

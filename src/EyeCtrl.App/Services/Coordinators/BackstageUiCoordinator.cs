@@ -668,6 +668,11 @@ internal sealed class BackstageUiCoordinator : CoordinatorBase
         _idleClose = new BackstageIdleClose(IdleClockForTest);
         _idleClose.Restart();
 
+        // Restart() clears the suspension unconditionally and leaves no PropertyChanged edge
+        // behind it, so a restart that lands while a confirmation is open must re-apply it here.
+        if (_viewModel?.IsModalOpen == true && _window?.IsConfirmationModalOpen == true)
+            _idleClose.Suspend();
+
         var timer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromSeconds(1),

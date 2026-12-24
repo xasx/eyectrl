@@ -120,9 +120,10 @@ public class SettingsServiceResourceLeakTests : IDisposable
     }
 
     // Polls until the persisted FixationDetectionMs reaches the expected final value (up to ~5s).
-    // Fails EXPLICITLY on timeout rather than falling back to a default-valued Load(): the old
-    // fallback could satisfy an expected value that coincides with a settings default even when
-    // the file was never written.
+    // Fails EXPLICITLY on timeout, naming whether the file was never written or exists with the
+    // wrong value, rather than falling back to a default-valued Load(): the old fallback could
+    // satisfy an expected value that coincides with a settings default even when the file was
+    // never written.
     private async Task<EyeCtrlSettings> WaitForValueAsync(int expected, CancellationToken ct)
     {
         for (var i = 0; i < 100; i++)
@@ -135,11 +136,14 @@ public class SettingsServiceResourceLeakTests : IDisposable
             }
             await Task.Delay(50, ct);
         }
+        var last = _service.Load();
         Check.WithCustomMessage(
-                $"The debounced save never settled: expected FixationDetectionMs {expected} " +
-                "within ~5s (file missing or stuck at an earlier value).")
-            .That(File.Exists(_tempFile)).IsTrue();
-        return _service.Load(); // exists but stale — the caller's value assert fails loudly here
+                $"The debounced save never settled: expected FixationDetectionMs {expected} within ~5s, " +
+                (File.Exists(_tempFile)
+                    ? $"but the file exists and Load() still returns {last.Dwell.FixationDetectionMs}."
+                    : "and the file was never written."))
+            .That(last.Dwell.FixationDetectionMs).IsEqualTo(expected);
+        return last;
     }
 
     public void Dispose()

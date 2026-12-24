@@ -940,13 +940,14 @@ public class NoteWindow : OverlayWindow
     /// The Move state's dim (sitting 9 fixup F1): the card's own content — its border and
     /// background, the body text, the number tag and the tail — fades to
     /// <see cref="MoveDimOpacity"/>, while the hint plate and the Move discs stay at full
-    /// opacity. The WINDOW is always 1.0: a window-level Opacity multiplies every child, so the
-    /// hint (the one thing the owner must read in Move) came out grey at 0.6.
+    /// opacity. The window's own Opacity is never written: a window-level Opacity multiplies
+    /// every child, so the hint (the one thing the owner must read in Move) came out grey at
+    /// 0.6, and the tests' <c>Opacity = 0</c> recipe relies on the window keeping the value
+    /// the helper prepared.
     /// </summary>
     private void UpdateMoveDim()
     {
         double dim = _state == NoteState.Move ? MoveDimOpacity : 1.0;
-        Opacity = 1.0;
         if (_cardBorder is not null) _cardBorder.Opacity = dim;
         if (_tail is not null) _tail.Opacity = dim;
         if (_contentBorder is not null) _contentBorder.Opacity = dim;

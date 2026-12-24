@@ -771,10 +771,11 @@ public class NoteKeyboardAvoidanceTests
     // ── K1 (sitting 10): the OWNER's real keyboard geometry ──
 
     /// <summary>F17 (#383): the owner's keyboard at key size 1.75, MEASURED from the real
-    /// window at 2.0 — 1642 x 736 DIP on the letters, 123, symbols and accents pages (it was
-    /// 662.5) and 1641.2 x 862.5 on the Fn page (it was 789). The sweep uses the letters
-    /// page's width for both pages (0.8 DIP wider than the Fn window, so the side strips are
-    /// never over-estimated).</summary>
+    /// window at 2.0 — 1642 x 736 DIP on the 123, symbols and accents pages (it was
+    /// 662.5) and 1641.2 x 862.5 on the Fn page (it was 789). The ABC (letters) page has been
+    /// 1793 DIP wide at x 63.5 since #399; the 139 / 1642 constants below describe the other
+    /// pages. The sweep uses 1642 DIP for both page heights (0.8 DIP wider than the Fn window,
+    /// so the side strips are never over-estimated).</summary>
     private const double OwnerLettersHeight = 736.0;
 
     private const double OwnerFnHeight = 862.5;

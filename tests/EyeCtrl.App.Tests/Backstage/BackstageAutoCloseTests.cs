@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.Messaging;
@@ -655,6 +656,8 @@ public class BackstageAutoCloseTests
 
         Check.WithCustomMessage("the idle timer closed the menu during the uninstall hand-off")
             .That(h.Coordinator.IsOpen).IsTrue();
+        Check.WithCustomMessage("the hidden phase left the idle timer running")
+            .That(h.Coordinator.IdleTimerRunningForTest).IsFalse();
         Check.WithCustomMessage("the hand-off no longer owns the hidden window")
             .That(h.Coordinator.HandoffHiddenForTest).IsTrue();
         Check.WithCustomMessage("the hidden window was replaced")
@@ -678,5 +681,41 @@ public class BackstageAutoCloseTests
         h.Advance(TimeSpan.FromSeconds(1));
         h.TickIdle();
         Check.That(h.Coordinator.IsOpen).IsFalse();
+    }
+
+    /// <summary>
+    /// Ticket 07 item 2: <see cref="BackstageIdleClose.Restart"/> clears suspension
+    /// unconditionally, and <c>StartIdleClose</c> now re-reads the live confirmation state right
+    /// after the restart so it comes back suspended. Driven via reflection on the private
+    /// <c>StartIdleClose</c>: no production path reaches it with a confirmation open today — a
+    /// fresh <c>ShowBackstage</c> always builds a brand new window, and the uninstall hand-off's
+    /// hide clears the modal (<c>BackstageWindow.HideForUninstallHandoff</c>) before the window
+    /// is ever hidden, so the later restore always restarts clean. The reflection seam is the only
+    /// way to drive the state this item exists to cover; the IsNotNull guard fails loudly instead
+    /// of silently passing if <c>StartIdleClose</c> is ever renamed.
+    /// </summary>
+    [StaFact]
+    public void AutoClose_RestartedWithAConfirmationOpen_ComesBackSuspended()
+    {
+        using var h = new Harness();
+        h.Show();
+
+        // The real confirmation, through the card the owner dwells.
+        h.BackstageVm.ActivateForMouse(BackstageViewModel.QuitCardId);
+        Check.That(h.BackstageVm.IsModalOpen).IsTrue();
+
+        var startIdleClose = typeof(BackstageUiCoordinator).GetMethod(
+            "StartIdleClose", BindingFlags.Instance | BindingFlags.NonPublic);
+        Check.WithCustomMessage("StartIdleClose is no longer where this test drives the restart")
+            .That(startIdleClose).IsNotNull();
+        startIdleClose!.Invoke(h.Coordinator, null);
+
+        h.Advance(TimeSpan.FromSeconds(300));
+        h.TickIdle();
+
+        Check.WithCustomMessage("a restart dropped the open confirmation's suspension")
+            .That(h.Coordinator.IsOpen).IsTrue();
+        Check.WithCustomMessage("a countdown ran while the confirmation covered the restarted menu")
+            .That(h.LastWindow!.AutoCloseCountdownSecondsForTest).IsEqualTo(0);
     }
 }
